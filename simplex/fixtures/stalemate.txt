@@ -26,4 +26,4 @@ valid_claim_precondition_met_but_actually_refutable | valid | k7/8/8/8/8/8/8/7K 
 # Black king a8, white rook a1: direct check along the a-file. Can't
 # claim stalemate while in check -- that would be checkmate, not
 # stalemate.
-invalid_claim_while_in_check | invalid | k7/8/8/8/8/8/8/R7 b - - 0 1
+invalid_claim_while_in_check | invalid | k7/8/8/8/8/8/8/R6K b - - 0 1
