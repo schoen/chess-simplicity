@@ -8,6 +8,7 @@ use crate::board_literal::{custom_board, game_state, moves, mv};
 use crate::witness::ChessWitness;
 
 const MOVES: &str = include_str!("../fixtures/moves.txt");
+const GENERATED: &str = include_str!("../fixtures/generated.txt");
 const STALEMATE: &str = include_str!("../fixtures/stalemate.txt");
 
 /// A move sequence and whether the program must accept it.
@@ -70,15 +71,22 @@ impl ClaimCase {
     }
 }
 
-/// Every case in `fixtures/moves.txt`, in file order.
+/// Every case in `fixtures/moves.txt` and then `fixtures/generated.txt`, in
+/// file order.
 ///
 /// # Panics
-/// If the file is malformed, naming the line.
+/// If a file is malformed, naming the line.
 #[must_use]
 pub fn move_cases() -> Vec<MoveCase> {
-    case_lines(MOVES, "moves.txt")
+    let mut cases = parse_move_cases(MOVES, "moves.txt");
+    cases.extend(parse_move_cases(GENERATED, "generated.txt"));
+    cases
+}
+
+fn parse_move_cases(text: &str, file: &str) -> Vec<MoveCase> {
+    case_lines(text, file)
         .map(|(number, section, fields)| {
-            let at = |msg: &str| format!("moves.txt:{number}: {msg}");
+            let at = |msg: &str| format!("{file}:{number}: {msg}");
             let [name, verdict, fen, moves] = fields[..] else {
                 panic!("{}", at("expected name | verdict | FEN | moves"));
             };
@@ -133,7 +141,7 @@ pub fn claim_cases() -> Vec<ClaimCase> {
         .collect()
 }
 
-/// The case named `name` in `fixtures/moves.txt`.
+/// The case named `name` in `fixtures/moves.txt` or `fixtures/generated.txt`.
 ///
 /// # Panics
 /// If there is no such case, or the file is malformed.
@@ -142,7 +150,7 @@ pub fn move_case(name: &str) -> MoveCase {
     move_cases()
         .into_iter()
         .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("fixtures/moves.txt has no case named {name}"))
+        .unwrap_or_else(|| panic!("no move case is named {name}"))
 }
 
 /// The case named `name` in `fixtures/stalemate.txt`.

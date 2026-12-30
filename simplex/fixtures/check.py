@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Check every fixture with python-chess.
 
-Usage: python3 check.py [moves.txt] [stalemate.txt]
+Usage: python3 check.py [FILE...]
+
+Checks moves.txt, generated.txt and stalemate.txt by default. A file whose
+name starts with "stalemate" holds stalemate claims; any other, move cases.
 
 Needs python-chess (`pip install chess`). Exits with status 1 if any check
 fails:
@@ -72,12 +75,18 @@ def parse_move(token):
         return None
 
 
+def own_rook_capture(board, move):
+    """Whether `move` is a king moving onto its own rook, which python-chess reads as castling but the contract doesn't."""
+    target = board.piece_at(move.to_square)
+    return board.is_castling(move) and target is not None and target.color == board.turn
+
+
 def play(fen, moves):
     """Plays `moves` from `fen` while they're legal. Returns the board, and the first illegal token or None."""
     board = chess.Board(fen)
     for token in moves.split():
         move = parse_move(token)
-        if move is None or move not in board.legal_moves:
+        if move is None or move not in board.legal_moves or own_rook_capture(board, move):
             return board, token
         board.push(move)
     return board, None
@@ -109,7 +118,7 @@ def apply_edits(fen, moves, control):
 def illegal_everywhere(board, token):
     """Whether the move `token` stays illegal on `board` cleared down to the kings, the moving piece and the destination's occupant."""
     move = parse_move(token)
-    if move is None:
+    if move is None or own_rook_capture(board, move):
         return True
     keep = {move.from_square, move.to_square} | {board.king(chess.WHITE), board.king(chess.BLACK)}
     bare = board.copy(stack=False)
@@ -181,10 +190,10 @@ def check_claim_case(case):
 
 
 def main():
-    moves = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "moves.txt")
-    stalemate = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "stalemate.txt")
+    paths = sys.argv[1:] or [os.path.join(HERE, name) for name in ("moves.txt", "generated.txt", "stalemate.txt")]
     problems = 0
-    for path, check in ((moves, check_move_case), (stalemate, check_claim_case)):
+    for path in paths:
+        check = check_claim_case if os.path.basename(path).startswith("stalemate") else check_move_case
         for case in cases(path):
             for problem in check(case):
                 problems += 1

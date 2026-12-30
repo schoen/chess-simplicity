@@ -13,7 +13,7 @@ Elements regtest node.
 | `simplex/regenerate.sh` | Derives `simplex/simf/chess.simf` (move sequences) and `simplex/simf/chess_stalemate.simf` (stalemate claims) from `chess.simf`, adding witness-driven `main()` functions and budget padding, plus `_unpadded` variants used only to measure cost. Run it after changing `chess.simf`. |
 | `simplex/src/programs.rs` | Compiles the generated programs and spends them on the test network. |
 | `simplex/src/cost.rs` | Measures each test fixture's cost, as described in [Measuring cost](#measuring-cost). |
-| `simplex/fixtures/` | Rules test cases in FEN and UCI notation (`moves.txt`, `stalemate.txt`), and `check.py`, which checks their verdicts with python-chess. |
+| `simplex/fixtures/` | Rules test cases in FEN and UCI notation: `moves.txt` and `stalemate.txt` are written by hand, and `generate.py` writes `generated.txt` from standard move-generator test positions. `check.py` checks every case with python-chess. |
 | `simplex/src/fixtures.rs` | Reads the fixture files into witness values. |
 | `simplex/tests/rules.rs` | Unit tests that run every fixture without a node. |
 | `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node, for a selection of the fixtures. |
@@ -38,8 +38,10 @@ parallel. Plain `simplex test` also runs the tests that spend the programs on
 a regtest node, one at a time.
 
 To add a rules test, add a line to `fixtures/moves.txt` or
-`fixtures/stalemate.txt`; the header of each file describes the format. Then
-check its verdict with python-chess:
+`fixtures/stalemate.txt`; the header of each file describes the format. After
+changing `fixtures/generate.py`, run it to rewrite `fixtures/generated.txt`,
+and copy the section names it prints into `tests/rules.rs`. Then check every
+case with python-chess:
 
 ```
 pip install chess
