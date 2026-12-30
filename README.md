@@ -13,7 +13,10 @@ Elements regtest node.
 | `simplex/regenerate.sh` | Derives `simplex/simf/chess.simf` (move sequences) and `simplex/simf/chess_stalemate.simf` (stalemate claims) from `chess.simf`, adding witness-driven `main()` functions and budget padding, plus `_unpadded` variants used only to measure cost. Run it after changing `chess.simf`. |
 | `simplex/src/programs.rs` | Compiles the generated programs and spends them on the test network. |
 | `simplex/src/cost.rs` | Measures each test fixture's cost, as described in [Measuring cost](#measuring-cost). |
-| `simplex/tests/` | `legality.rs` tests move legality; `stalemate.rs` tests stalemate claims. |
+| `simplex/fixtures/` | Rules test cases in FEN and UCI notation (`moves.txt`, `stalemate.txt`), and `check.py`, which checks their verdicts with python-chess. |
+| `simplex/src/fixtures.rs` | Reads the fixture files into witness values. |
+| `simplex/tests/rules.rs` | Unit tests that run every fixture without a node. |
+| `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node. |
 | `notes/covenant-design.md` | The planned covenant: game setup, moves, endings, and the prize pool. |
 
 ## Running the tests
@@ -25,7 +28,22 @@ From `simplex/`:
 
 ```
 ./regenerate.sh
+simplex test --unit --test-threads 8
 simplex test
+```
+
+`simplex test --unit` runs the unit tests in `tests/rules.rs` without a
+node. Each section of a fixture file is one test, so the sections run in
+parallel. Plain `simplex test` also runs the tests that spend the programs on
+a regtest node, one at a time.
+
+To add a rules test, add a line to `fixtures/moves.txt` or
+`fixtures/stalemate.txt`; the header of each file describes the format. Then
+check its verdict with python-chess:
+
+```
+pip install chess
+python3 fixtures/check.py
 ```
 
 The programs' witnesses use `enum` types, which `simplex build` can't

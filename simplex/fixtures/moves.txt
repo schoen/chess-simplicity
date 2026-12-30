@@ -1,0 +1,425 @@
+# Move-legality fixtures for the move-sequence program (simf/chess.simf).
+#
+# Each case is one line: name | verdict | FEN | moves
+#
+# - verdict is `legal` if every move is legal in turn, or `illegal` if the
+#   program must reject the sequence.
+# - FEN gives the whole GameState: board, side to move, castling rights, en
+#   passant target and halfmove clock. The fullmove number is ignored.
+# - moves are in UCI notation, such as e2e4 or b7b8q, separated by spaces;
+#   a list holds at most 7. A square can also be written as a raw
+#   (rank,file) pair, counting from 0, to test coordinates off the board.
+#
+# Comment lines before a case explain it. Each `## name` line starts a
+# section, which the unit tests (tests/rules.rs) run as one group.
+# check.py checks every verdict with python-chess.
+
+## pieces
+
+# It's White's turn, but the only piece on b1 is Black's -- rejected
+# before anything needs a king on the board at all.
+illegal_wrong_side_to_move | illegal | 8/8/8/8/8/8/8/1n6 w - - 0 1 | b1c3
+
+# White king on e8: out of the way, on rank 8
+illegal_capturing_own_piece | illegal | 4K3/8/8/8/8/8/8/R4P2 w - - 0 1 | a1f1
+
+legal_capturing_to_an_empty_square_on_the_same_rank | legal | 4K3/8/8/8/8/8/8/R4P2 w - - 0 1 | a1e1
+
+illegal_no_piece_on_source_square | illegal | 4K3/8/8/8/8/8/8/8 w - - 0 1 | d4e5
+
+# (15, 15) is off the board -- must be rejected before anything else
+# runs. See chess.simf's `is_valid_coord` doc comment for why this
+# check exists at all: an out-of-range `Coord` can alias or silently
+# vanish a piece if it ever reaches get_square/set_square unchecked.
+illegal_out_of_range_coordinates | illegal | 4K3/8/8/8/8/8/8/R7 w - - 0 1 | a1(15,15)
+
+# A long, completely unobstructed slide the full width of the board
+# (a1-h1) -- distinct from the shorter slides in other tests, and
+# from the blocked-ray tests, which only ever check 2-3 squares.
+legal_full_open_rank_rook_slide | legal | k6K/8/8/8/8/8/8/R7 w - - 0 1 | a1h1
+
+# Unlike every sliding piece, a knight ignores anything in its way --
+# b1 is surrounded by White's own pawns and king, but Nb1-c3 is still
+# a perfectly ordinary legal move.
+legal_knight_jumps_over_pieces | legal | 7k/8/8/8/8/8/PP6/KNPP4 w - - 0 1 | b1c3
+
+legal_rook_moving_along_open_file | legal | 4k3/8/8/8/8/8/8/R3K3 w - - 0 1 | a1a3
+
+# `legal_rook_moving_along_open_file` with a white pawn on a2.
+illegal_rook_moving_through_a_piece | illegal | 4k3/8/8/8/8/8/P7/R3K3 w - - 0 1 | a1a3
+
+legal_bishop_moving_along_open_diagonal | legal | 4k3/8/8/8/8/8/8/2B1K3 w - - 0 1 | c1e3
+
+# `legal_bishop_moving_along_open_diagonal` with a white pawn on d2.
+illegal_bishop_moving_through_a_piece | illegal | 4k3/8/8/8/8/8/3P4/2B1K3 w - - 0 1 | c1e3
+
+# The board from `legal_queen_capturing_the_blocking_piece`: the queen
+# can capture the knight but can't pass it.
+illegal_queen_moving_through_an_enemy_piece | illegal | 4k3/8/8/8/3n4/8/8/3QK3 w - - 0 1 | d1d6
+
+# A move must change the board. A king "step" of zero squares would
+# otherwise look like a short king move.
+illegal_null_move_by_king | illegal | 4k3/8/8/8/8/8/8/4K3 w - - 0 1 | e1e1
+
+## pawns
+
+legal_opening_pawn_push | legal | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | e2e4
+
+# e2 can't reach e5 in one move.
+illegal_knight_shaped_pawn_move | illegal | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | e2e5
+
+# A two-square pawn advance is only ever legal from a pawn's own
+# starting rank -- a pawn already on e3 can't jump to e5.
+illegal_pawn_double_push_from_non_starting_rank | illegal | 7k/8/8/8/8/4P3/8/K7 w - - 0 1 | e3e5
+
+# `illegal_moving_into_check` without the pinning rook: an ordinary
+# diagonal pawn capture.
+legal_pawn_capturing_diagonally | legal | k7/8/8/3n4/4P3/8/8/4K3 w - - 0 1 | e4d5
+
+# `legal_pawn_capturing_diagonally` without the knight: a pawn moves
+# diagonally only to capture.
+illegal_pawn_moving_diagonally_to_empty_square | illegal | k7/8/8/8/4P3/8/8/4K3 w - - 0 1 | e4d5
+
+legal_pawn_single_push | legal | 7k/8/8/8/4P3/8/8/K7 w - - 0 1 | e4e5
+
+# `legal_pawn_single_push` with a black pawn on e5: a pawn can't push
+# into, or capture straight ahead onto, an occupied square.
+illegal_pawn_pushing_into_occupied_square | illegal | 7k/8/8/4p3/4P3/8/8/K7 w - - 0 1 | e4e5
+
+legal_pawn_double_push | legal | 7k/8/8/8/8/8/4P3/K7 w - - 0 1 | e2e4
+
+# `legal_pawn_double_push` with a black knight on e3: the landing square
+# is empty, but the pawn can't pass through the knight.
+illegal_pawn_double_push_through_occupied_square | illegal | 7k/8/8/8/8/4n3/4P3/K7 w - - 0 1 | e2e4
+
+illegal_pawn_moving_backward | illegal | 7k/8/8/8/4P3/8/8/K7 w - - 0 1 | e4e3
+
+illegal_pawn_capturing_backward | illegal | 7k/8/8/8/4P3/3n4/8/K7 w - - 0 1 | e4d3
+
+# e3 is empty, but the destination e4 isn't, and a pawn can't capture
+# straight ahead.
+illegal_pawn_double_push_onto_occupied_square | illegal | 4k3/8/8/8/4n3/8/4P3/4K3 w - - 0 1 | e2e4
+
+## promotion
+
+legal_promotion | legal | k7/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7e8q
+
+# e7e8: no promotion piece chosen
+illegal_promotion_missing_choice | illegal | k7/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7e8
+
+# A promotion field on an ordinary rook move (not even a pawn move) is rejected.
+illegal_promotion_field_on_non_promotion_move | illegal | 4K3/8/8/8/8/8/8/R4P2 w - - 0 1 | a1e1q
+
+illegal_promotion_to_king | illegal | k7/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7e8k
+
+# Promotion isn't required to be to a queen -- underpromoting to a
+# knight (the classic "avoid stalemate" / "fork" reason to do this
+# in real games) is just as legal.
+legal_underpromotion_to_knight | legal | 7k/4P3/8/8/8/8/8/K7 w - - 0 1 | e7e8n
+
+# `illegal_promotion_to_king` already covers one invalid promotion
+# target; a pawn is the other obviously-invalid one (can't promote
+# to what you already are).
+illegal_promotion_to_pawn | illegal | 7k/4P3/8/8/8/8/8/K7 w - - 0 1 | e7e8p
+
+# Every other promotion test is White's: Black promotes on rank 1.
+legal_black_promotion | legal | K6k/8/8/8/8/8/4p3/8 b - - 0 1 | e2e1q
+
+# `legal_black_promotion` without a promotion piece.
+illegal_black_pawn_reaching_last_rank_without_promoting | illegal | K6k/8/8/8/8/8/4p3/8 b - - 0 1 | e2e1
+
+legal_promotion_by_capture | legal | 3r3k/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7d8q
+
+legal_underpromotion_to_rook | legal | k7/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7e8r
+
+legal_underpromotion_to_bishop | legal | k7/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7e8b
+
+## en_passant
+
+# Black pawn on d5: just double-pushed
+legal_en_passant_capture | legal | 4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1 | e5d6
+
+# Same shape as `legal_en_passant_capture`, but with no en passant
+# target recorded in the state -- the window has already closed (or
+# never really opened).
+illegal_en_passant_without_recorded_target | illegal | 4k3/8/8/3pP3/8/8/8/4K3 w - - 0 1 | e5d6
+
+# The recorded en passant target is d6, from Black's d-pawn double
+# push. White's e-pawn tries to capture "en passant" onto f6 instead,
+# behind the black pawn on f5. That pawn didn't just double-push and
+# f6 is empty, so the move is neither en passant nor an ordinary
+# capture.
+# Black pawn on d5: just double-pushed
+# Black pawn on f5: NOT the pawn that just moved
+# e5f6: not a legal en passant
+illegal_en_passant_to_wrong_target_square | illegal | 4k3/8/8/3pPp2/8/8/8/4K3 w - d6 0 1 | e5f6
+
+# The White king, both pawns and a Black rook share the 5th rank. Capturing
+# en passant removes both pawns from it at once, exposing the king to the
+# rook, although neither pawn is pinned on its own.
+illegal_en_passant_exposing_king_along_rank | illegal | 4k3/8/8/K2pP2r/8/8/8/8 w - d6 0 1 | e5d6
+
+# Control for illegal_en_passant_exposing_king_along_rank: the same
+# position, but the pawn pushes instead, leaving the d5 pawn to block the
+# rook.
+legal_pawn_push_beside_en_passant_pin | legal | 4k3/8/8/K2pP2r/8/8/8/8 w - d6 0 1 | e5e6
+
+# Black's double push gives check, and capturing that pawn en passant is
+# the answer: it removes the checking piece.
+legal_en_passant_capturing_the_checking_pawn | legal | 7k/3p4/8/4P3/4K3/8/8/8 b - - 0 1 | d7d5 e5d6
+
+# Control for illegal_en_passant_after_the_right_expires: the capture
+# comes immediately after the double push.
+legal_en_passant_right_after_double_push | legal | 4k3/3p4/8/4P3/8/8/8/4K3 b - - 0 1 | d7d5 e5d6
+
+# En passant is allowed only on the move right after the double push.
+# Here White waits a move, so the capture comes too late.
+illegal_en_passant_after_the_right_expires | illegal | 4k3/3p4/8/4P3/8/8/8/4K3 b - - 0 1 | d7d5 e1e2 e8d8 e5d6
+
+## castling
+
+legal_castle_kingside | legal | 4k3/8/8/8/8/8/8/R3K2R w KQkq - 0 1 | e1g1
+
+# Black rook on f8: controls f1, the king's passed-through square
+illegal_castle_through_check | illegal | 4kr2/8/8/8/8/8/8/R3K2R w KQkq - 0 1 | e1g1
+
+# Position is otherwise perfect for castling, but the right has already been lost.
+illegal_castle_without_rights | illegal | 4k3/8/8/8/8/8/8/R3K2R w - - 0 1 | e1g1
+
+# Mirrors `illegal_castle_through_check`, but queenside: a black rook
+# on d8 controls d1, the square the king passes through on the way to
+# c1.
+# Black rook on d8: controls d1
+illegal_castle_queenside_through_check | illegal | 3rk3/8/8/8/8/8/8/R3K2R w KQkq - 0 1 | e1c1
+
+# The h1 rook steps away and comes back, which permanently clears
+# White's kingside right, so castling afterward is illegal even though
+# the position matches the start. `legal_castle_kingside_after_waiting_moves`
+# is the same sequence with the knight moving instead of the rook.
+illegal_castle_after_rook_moves_away | illegal | 4k3/8/8/8/8/8/8/1N2K2R w K - 0 1 | h1h2 e8d8 h2h1 d8e8 e1g1
+
+# Distinct from `illegal_castle_through_check` (which is about the
+# square the king passes *through*): here the king is already in
+# check *before* castling even starts, which is illegal regardless
+# of whether the destination and passed-through squares are safe.
+# Black rook on e8: checks straight down the e-file
+illegal_castle_while_in_check | illegal | k3r3/8/8/8/8/8/8/4K2R w KQkq - 0 1 | e1g1
+
+# `illegal_castle_without_rights` covers the rights flag being false;
+# this covers the flag being (unrealistically) true while the rook
+# itself just isn't on its home square -- `can_castle` has to check
+# the actual board, not just the rights bookkeeping.
+illegal_castle_when_rook_missing_despite_rights | illegal | 7k/8/8/8/8/8/8/4K3 w KQkq - 0 1 | e1g1
+
+# The board from `legal_castle_kingside`, castling the other way.
+legal_castle_queenside | legal | 4k3/8/8/8/8/8/8/R3K2R w KQkq - 0 1 | e1c1
+
+# The board from `legal_castle_kingside` with a white knight on g1,
+# between the king and the rook.
+illegal_castle_kingside_through_own_piece | illegal | 4k3/8/8/8/8/8/8/R3K1NR w KQkq - 0 1 | e1g1
+
+# The board from `legal_castle_queenside` with a white knight on b1.
+# The king never crosses b1, so b1 may be attacked, but it must be empty.
+illegal_castle_queenside_with_b_file_occupied | illegal | 4k3/8/8/8/8/8/8/RN2K2R w KQkq - 0 1 | e1c1
+
+# Control for `illegal_castle_after_rook_moves_away` and
+# `illegal_castle_after_king_moves_away`: the same sequence with the
+# knight moving out and back instead, which leaves the right intact.
+legal_castle_kingside_after_waiting_moves | legal | 4k3/8/8/8/8/8/8/1N2K2R w K - 0 1 | b1c3 e8d8 c3b1 d8e8 e1g1
+
+# The king steps away and comes back, which permanently clears both of
+# White's castling rights.
+illegal_castle_after_king_moves_away | illegal | 4k3/8/8/8/8/8/8/1N2K2R w K - 0 1 | e1e2 e8d8 e2e1 d8e8 e1g1
+
+# Control for illegal_castle_with_visiting_rook_after_capture: the same
+# position, with none of the moves touching h1.
+legal_castle_kingside_after_bishop_and_rook_moves | legal | 4k3/8/2b5/8/8/8/7R/4K2R b K - 0 1 | c6d5 h2h3 e8d8 e1g1
+
+# Black captures the h1 rook on its home square, and White's other rook
+# takes its place. A rook is on h1 again, but the kingside right was
+# lost with the capture.
+illegal_castle_with_visiting_rook_after_capture | illegal | 4k3/8/2b5/8/8/8/7R/4K2R b K - 0 1 | c6h1 h2h1 e8d8 e1g1
+
+# The king passes through d1 and lands on c1, so only e1, d1 and c1 must
+# be safe. The rook crosses b1, but b1 only has to be empty.
+legal_castle_queenside_with_b1_attacked | legal | 1r2k3/8/8/8/8/8/8/R3K3 w Q - 0 1 | e1c1
+
+# The Black rook on h8 attacks the h1 rook, which doesn't prevent
+# castling.
+legal_castle_kingside_with_the_rook_attacked | legal | k6r/8/8/8/8/8/8/4K2R w K - 0 1 | e1g1
+
+legal_black_castle_kingside | legal | 4k2r/8/8/8/8/8/8/4K3 b k - 0 1 | e8g8
+
+legal_black_castle_queenside | legal | r3k3/8/8/8/8/8/8/4K3 b q - 0 1 | e8c8
+
+# The White rook on f1 attacks f8, which the Black king would pass
+# through.
+illegal_black_castle_through_check | illegal | 4k2r/8/8/8/8/8/8/4KR2 b k - 0 1 | e8g8
+
+# The h8 rook leaves and comes back, which permanently clears Black's
+# kingside right.
+illegal_black_castle_after_rook_moves_away | illegal | 4k2r/8/8/8/8/8/8/4K3 b k - 0 1 | h8h7 e1d1 h7h8 d1e1 e8g8
+
+## king_safety
+
+# White king e1, blocking pawn e4, black rook e8: the pawn is pinned.
+# Capturing the knight on d5 would be an ordinary pawn capture (see
+# `legal_pawn_capturing_diagonally`), but it takes the pawn off the
+# e-file and exposes the king to the rook.
+illegal_moving_into_check | illegal | 4r3/8/8/3n4/4P3/8/8/4K3 w - - 0 1 | e4d5
+
+# Black knight on c8 attacks a7/b6/d6/g7 -- not b7 itself. White king on
+# b7 is safe where it stands, but a7 is in the knight's attack set.
+illegal_king_moving_into_knight_check | illegal | 2n5/1K6/8/8/8/8/8/7k w - - 0 1 | b7a7
+
+# Black pawn on e5 attacks d4/f4 diagonally, not e4 straight ahead.
+# White king on e4 is safe; d4 is not.
+illegal_king_moving_into_pawn_check | illegal | 8/8/8/4p3/4K3/8/8/7k w - - 0 1 | e4d4
+
+# Same board as above, but the king captures the pawn straight ahead
+# instead -- legal, since a pawn does not attack the square directly in
+# front of it (only its two diagonals). Demonstrates the same rule from
+# the opposite, legal side.
+legal_king_capturing_pawn_head_on | legal | 8/8/8/4p3/4K3/8/8/7k w - - 0 1 | e4e5
+
+# Black bishop on a8 controls the a8-h1 diagonal (b7, c6, ...), not the
+# a-file. White king on a7 is safe; b7 is not.
+illegal_king_moving_into_bishop_check | illegal | b7/K7/8/8/8/8/8/7k w - - 0 1 | a7b7
+
+# Black queen on e8 controls the whole e-file, among other lines. White
+# king on d6 is off that file and safe; e6 is on it.
+illegal_king_moving_into_queen_check_along_file | illegal | 4q3/8/3K4/8/8/8/8/7k w - - 0 1 | d6e6
+
+# Black rook on a1 controls the a-file, but a white pawn on a4 blocks
+# the ray -- a5/a6/a7/a8 are all out of the rook's reach. White king on
+# b7 can safely step to a7, even though it's nominally on the rook's
+# file, because the pawn shadows it. Mirrors chess.simf's own
+# is_square_attacked unit test for the same blocking behavior.
+# White pawn on a4: blocks the rook's ray
+legal_king_moving_behind_blocked_rook_attack | legal | 8/1K6/8/8/P7/8/8/r6k w - - 0 1 | b7a7
+
+# Color-symmetry check: every attack-pattern test so far has Black
+# doing the attacking and White moving. Same a8-h1 diagonal as
+# `illegal_king_moving_into_bishop_check`, but with the colors
+# swapped and Black to move -- makes sure the attacker-color logic
+# isn't silently asymmetric.
+illegal_black_king_moving_into_white_bishop_check | illegal | B6K/k7/8/8/8/8/8/8 b - - 0 1 | a7b7
+
+# The "must address check" rule: White's king is in check from a
+# rook on the a-file, and White tries to push an unrelated pawn
+# instead of blocking, capturing, or moving the king -- illegal,
+# since the king is still in check afterward.
+# White pawn on b1: nothing to do with the check
+# Black rook on a8: checks along the a-file
+illegal_ignoring_check_with_an_unrelated_move | illegal | r6k/8/8/8/8/8/8/KP6 w - - 0 1 | b1b2
+
+# Same check as above, but the king itself steps sideways, off the
+# a-file entirely, to a square the rook doesn't control -- legal.
+# Black rook on a8: checks along the a-file
+legal_king_escapes_check_to_safe_square | legal | r6k/8/8/8/8/8/8/K7 w - - 0 1 | a1b1
+
+# Kings can never be adjacent to each other (each attacks all 8 of its
+# own neighbors, including the other king's would-be destination).
+# White king a1 is safe; b2 is not, since black's king sits on b3.
+illegal_king_moving_adjacent_to_enemy_king | illegal | 8/8/8/8/8/1k6/8/K7 w - - 0 1 | a1b2
+
+# A bishop on a1 controls the entire a1-h8 diagonal, unobstructed, all
+# the way to the far corner. White king on h7 is safe (off the
+# diagonal); h8 is not.
+illegal_king_moving_into_corner_to_corner_diagonal_attack | illegal | k7/7K/8/8/8/8/8/b7 w - - 0 1 | h7h8
+
+# Same a1-h8 diagonal, but a white pawn on c3 blocks it -- everything
+# beyond c3 (d4 through h8) is shielded. King can safely step to h8.
+# White pawn on c3: blocks the diagonal
+# Black king on h1: well clear of h8
+legal_king_moving_behind_blocked_bishop_attack | legal | 8/6K1/8/8/8/2P5/8/b6k w - - 0 1 | g7h8
+
+# A knight on e2 blocks a black rook's attack down the e-file onto
+# White's own king on e1. Moving the knight away (to a square that's
+# itself perfectly safe) is still illegal, because it exposes the
+# king to the now-unblocked rook -- a discovered self-check, distinct
+# from `illegal_moving_into_check`'s pin (where the pinned piece
+# itself moves off the line; here a *different* piece moves away
+# from in front of the attacker).
+# White knight on e2: blocking
+illegal_discovered_self_check | illegal | 4r2k/8/8/8/8/8/4N3/4K3 w - - 0 1 | e2c3
+
+# The board from `illegal_moving_into_check`: the pinned pawn can still
+# advance, because it stays between the rook and the king.
+legal_pinned_pawn_pushing_along_the_pin_line | legal | 4r3/8/8/3n4/4P3/8/8/4K3 w - - 0 1 | e4e5
+
+# A rook pinned on the e-file can move along it, including capturing
+# the piece that pins it.
+legal_pinned_rook_capturing_the_pinner | legal | k3r3/8/8/8/4R3/8/8/4K3 w - - 0 1 | e4e8
+
+# Same board as `legal_pinned_rook_capturing_the_pinner`: leaving the
+# e-file exposes the king.
+illegal_pinned_rook_moving_off_the_pin_line | illegal | k3r3/8/8/8/4R3/8/8/4K3 w - - 0 1 | e4d4
+
+legal_queen_capturing_the_blocking_piece | legal | 4k3/8/8/8/3n4/8/8/3QK3 w - - 0 1 | d1d4
+
+# The rook on e8 and the knight on d3 both give check. Capturing the
+# knight leaves the rook's check in place, so only a king move can answer
+# a double check.
+illegal_capturing_one_checker_in_double_check | illegal | k3r3/8/8/8/8/3n4/8/4KB2 w - - 0 1 | f1d3
+
+# Control for illegal_capturing_one_checker_in_double_check: the king
+# steps to d2, which neither checking piece attacks.
+legal_king_escaping_double_check | legal | k3r3/8/8/8/8/3n4/8/4KB2 w - - 0 1 | e1d2
+
+# The rook on a1 checks the king on d1. Stepping to e1 stays on the rook's
+# rank: e1 is shielded only by the king itself, which is no longer on d1
+# once it moves.
+illegal_king_retreating_along_the_checking_rank | illegal | 7k/8/8/8/8/8/8/r2K4 w - - 0 1 | d1e1
+
+# Control for illegal_king_retreating_along_the_checking_rank: the king
+# steps off the rook's rank.
+legal_king_leaving_the_checking_rank | legal | 7k/8/8/8/8/8/8/r2K4 w - - 0 1 | d1d2
+
+# The pawn on e2 is protected by the knight on f4, so the king can't take
+# it.
+illegal_king_capturing_a_protected_pawn | illegal | 7k/8/8/8/5n2/8/4p3/4K3 w - - 0 1 | e1e2
+
+# Control for illegal_king_capturing_a_protected_pawn: the knight is on
+# f5, where it doesn't protect e2.
+legal_king_capturing_an_unprotected_pawn | legal | 7k/8/8/5n2/8/8/4p3/4K3 w - - 0 1 | e1e2
+
+## sequences
+
+legal_short_opening_sequence | legal | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | e2e4 e7e5 b1c3
+
+# e2e4: legal
+# d2d4: illegal -- it's Black's turn
+illegal_second_move_in_sequence | illegal | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | e2e4 d2d4
+
+# The shortest possible complete game of chess: 1.f3 e5 2.g4 Qh4# --
+# four half-moves, the last one delivering checkmate. This only proves
+# each half-move is individually legal per `is_legal_move`, the same
+# thing every other test here proves. Checkmate itself is never checked
+# on chain: the mated player can't move, so the move deadline ends the
+# game (see notes/covenant-design.md).
+legal_fools_mate_all_moves | legal | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | f2f3 e7e5 g2g4 d8h4
+
+# A classic back-rank mate, starting directly from a constructed
+# endgame position (not derived from an opening) rather than a full
+# game: black's king is boxed in on g8 by its own pawns on f7/g7/h7,
+# and White's rook slides the length of the open e-file to deliver
+# mate on e8. As with the Fool's Mate test above, this only proves the
+# rook's move is legal; checkmate itself is never checked on chain.
+# Black king on g8: boxed in by its own pawns
+legal_checkmating_rook_move_from_endgame_position | legal | 6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1 | e1e8
+
+# Two lone kings, far apart: black's king (a8) has three completely
+# open neighbors. `is_valid_stalemate_claim`'s cheap precondition (not
+# in check) is met here too -- see `stalemate.rs` -- but a7 is a real
+# legal move for Black, so this move disproves the claim. This is
+# exactly `refutes_stalemate_claim`, which is just `is_legal_move`
+# under a different name (see the comment on that function).
+legal_stalemate_claim_refutation | legal | k7/8/8/8/8/8/8/7K b - - 0 1 | a8a7
+
+# A full `List<Move, 8>` (which holds at most 7 moves) of the most
+# expensive kinds of move: both sides castle, an en passant capture, a
+# promotion for each color, and a capture.
+# Budget padding has to cover this, not just the shorter tests.
+# White pawn on f2: keeps the f1 rook off f8 after O-O
+legal_seven_move_worst_case_for_budget | legal | r3k2r/1P1p4/8/4P3/8/8/1p3P2/R3K2R w KQkq - 0 1 | e1g1 d7d5 e5d6 e8g8 b7b8q b2b1q a1b1

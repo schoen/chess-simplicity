@@ -1,0 +1,29 @@
+# Stalemate-claim fixtures for the stalemate program (simf/chess_stalemate.simf).
+#
+# Each case is one line: name | verdict | FEN
+#
+# - verdict is `valid` if the side to move may claim stalemate (it isn't in
+#   check), or `invalid` if the program must reject the claim. A valid claim
+#   can still be refuted by a legal move; see the moves fixtures.
+# - Only the board and the side to move in the FEN are used.
+#
+# Each `## name` line starts a section, which the unit tests run as one group.
+
+## claims
+
+# Black king a8, white king c7, white queen b6: the queen covers a7,
+# b7, and b8 (the black king's only neighbors) without itself
+# attacking a8 -- not in check, and truly no legal reply.
+valid_claim_genuine_stalemate | valid | k7/2K5/1Q6/8/8/8/8/8 b - - 0 1
+
+# Two lone kings, far apart: the claim's cheap precondition (not in
+# check) is met, so this still broadcasts successfully -- meeting the
+# precondition is not the same as the claim being true. A real
+# refutation move (a7) exists for this exact position; see
+# `legal_stalemate_claim_refutation` in `legality.rs`.
+valid_claim_precondition_met_but_actually_refutable | valid | k7/8/8/8/8/8/8/7K b - - 0 1
+
+# Black king a8, white rook a1: direct check along the a-file. Can't
+# claim stalemate while in check -- that would be checkmate, not
+# stalemate.
+invalid_claim_while_in_check | invalid | k7/8/8/8/8/8/8/R7 b - - 0 1
