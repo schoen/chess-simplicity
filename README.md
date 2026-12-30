@@ -16,6 +16,7 @@ Elements regtest node.
 | `simplex/fixtures/` | Rules test cases in FEN and UCI notation: `moves.txt` and `stalemate.txt` are written by hand, and `generate.py` writes `generated.txt` from standard move-generator test positions. `check.py` checks every case with python-chess. |
 | `simplex/src/fixtures.rs` | Reads the fixture files into witness values. |
 | `simplex/tests/rules.rs` | Unit tests that run every fixture without a node. |
+| `simplex/mutants.txt`, `simplex/tests/mutants.rs` | Mutation testing: small deliberate bugs in the contract, each of which the fixtures should catch. |
 | `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node, for a selection of the fixtures. |
 | `notes/covenant-design.md` | The planned covenant: game setup, moves, endings, and the prize pool. |
 
@@ -55,6 +56,29 @@ with `ChessWitness`.
 
 `PAD_CHUNKS` and `PAD_CHUNK_LEN` in `regenerate.sh` must match the constants
 with the same names in `simplex/src/witness.rs`.
+
+## Mutation testing
+
+`simplex/mutants.txt` lists mutants of `chess.simf`: small changes that each
+break one rule, such as castling without checking the rook. For each mutant,
+a test in `tests/mutants.rs` applies it to the programs and runs the fixtures
+until one of them gets the wrong outcome. A mutant that survives every
+fixture shows a rule the fixtures don't cover. Each mutant's `@@ caught by`
+line names the fixture that catches it, which runs first. The tests are
+ignored by default; from `simplex/`:
+
+```
+simplex test --unit --ignored --test-threads 8 --no-fail-fast
+```
+
+A test fails if its mutant survives, or if a fixture other than its
+`@@ caught by` one catches it; the failure names that fixture. A new mutant
+without the line runs the fixtures in turn until one catches it, and fails
+the same way, naming the fixture to put in the line. Each
+mutant appends a row to `target/mutants.tsv`: its name, `killed`,
+`killed-late` or `survived`, the fixture that caught it, the number of
+fixtures run, and seconds. Run them after changing the rules in
+`chess.simf`, adding mutants for the new code.
 
 ## Measuring cost
 

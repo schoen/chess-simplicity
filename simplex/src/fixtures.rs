@@ -3,6 +3,7 @@
 //! `fixtures/moves.txt` for the format.
 
 use simplex::elements::Program;
+use simplex::{Outcome, Rejection};
 
 use crate::board_literal::{custom_board, game_state, moves, mv};
 use crate::witness::ChessWitness;
@@ -10,6 +11,19 @@ use crate::witness::ChessWitness;
 const MOVES: &str = include_str!("../fixtures/moves.txt");
 const GENERATED: &str = include_str!("../fixtures/generated.txt");
 const STALEMATE: &str = include_str!("../fixtures/stalemate.txt");
+
+/// Whether `outcome` is right for a case that the program must accept
+/// (`accept`) or reject. A rejection must come from the program itself: a
+/// failed assertion, an explicit failure or an unwrap of `None`, and not,
+/// for example, a witness that doesn't fit its budget.
+#[must_use]
+pub fn outcome_fits(outcome: Outcome, accept: bool) -> bool {
+    match outcome {
+        Outcome::Accepted => accept,
+        Outcome::Rejected(Rejection::Assertion | Rejection::Panic | Rejection::Unwrap) => !accept,
+        Outcome::Rejected(_) => false,
+    }
+}
 
 /// A move sequence and whether the program must accept it.
 #[derive(Clone, Debug)]

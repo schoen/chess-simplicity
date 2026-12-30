@@ -14,20 +14,10 @@
 //! report (see `chess_simplex::cost`).
 
 use chess_simplex::cost;
-use chess_simplex::fixtures::{claim_cases, move_cases};
+use chess_simplex::fixtures::{claim_cases, move_cases, outcome_fits};
 use chess_simplex::programs::{CHESS_SOURCE, CHESS_STALEMATE_SOURCE, CHESS_STALEMATE_UNPADDED_SOURCE, CHESS_UNPADDED_SOURCE, compile};
 use chess_simplex::witness::ChessWitness;
 use simplex::elements::{Program, TestContext, UnitMode};
-use simplex::{Outcome, Rejection};
-
-/// Whether `outcome` matches a case that the program must accept (`accept`) or reject.
-fn outcome_fits(outcome: Outcome, accept: bool) -> bool {
-    match outcome {
-        Outcome::Accepted => accept,
-        Outcome::Rejected(Rejection::Assertion | Rejection::Panic | Rejection::Unwrap) => !accept,
-        Outcome::Rejected(_) => false,
-    }
-}
 
 /// Runs each case against the program compiled from `source`, and panics listing
 /// every case whose outcome is wrong. `describe` gives a case's name, whether

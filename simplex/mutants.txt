@@ -1,0 +1,299 @@
+# Mutants of chess.simf for mutation testing (tests/mutants.rs).
+#
+# Each mutant is one small change that breaks a rule, and the unit tests'
+# cases should notice it. A mutant is written as:
+#
+#     @@ mutant NAME
+#     TEXT
+#     @@ becomes
+#     REPLACEMENT
+#     @@ end
+#
+# The lines between the markers are taken verbatim, joined with newlines.
+# TEXT must occur exactly once in chess.simf; it may start or end in the
+# middle of a line. A replacement keeps every variable in use, such as
+# `or(true, check)` in place of `check`, so that the mutant still compiles.
+#
+# An optional `@@ caught by CASE` line after the name gives the case that
+# catches the mutant. Its test runs that case first, so a run takes seconds
+# per mutant; if the case no longer catches it, the test fails and names the
+# case that does.
+
+## Castling
+
+@@ mutant castle_kingside_ignores_rook
+@@ caught by illegal_castle_when_rook_missing_despite_rights
+let rook_present: bool = has_own_rook_at(board, (rank, 7), is_white_mover);
+@@ becomes
+let rook_present: bool = or(true, has_own_rook_at(board, (rank, 7), is_white_mover));
+@@ end
+
+@@ mutant castle_kingside_ignores_check
+@@ caught by illegal_castle_while_in_check
+not(is_square_attacked(board, king_square, by_opponent)),
+        and(not(is_square_attacked(board, f_square
+@@ becomes
+or(true, not(is_square_attacked(board, king_square, by_opponent))),
+        and(not(is_square_attacked(board, f_square
+@@ end
+
+@@ mutant castle_kingside_ignores_f_attacked
+@@ caught by illegal_castle_through_check
+and(not(is_square_attacked(board, f_square, by_opponent)), not(is_square_attacked(board, g_square, by_opponent)))
+@@ becomes
+and(or(true, not(is_square_attacked(board, f_square, by_opponent))), not(is_square_attacked(board, g_square, by_opponent)))
+@@ end
+
+@@ mutant castle_kingside_ignores_g_attacked
+@@ caught by illegal_castle_into_check
+and(not(is_square_attacked(board, f_square, by_opponent)), not(is_square_attacked(board, g_square, by_opponent)))
+@@ becomes
+and(not(is_square_attacked(board, f_square, by_opponent)), or(true, not(is_square_attacked(board, g_square, by_opponent))))
+@@ end
+
+@@ mutant castle_queenside_requires_b_safe
+@@ caught by legal_castle_queenside_with_b1_attacked
+and(not(is_square_attacked(board, d_square, by_opponent)), not(is_square_attacked(board, c_square, by_opponent)))
+@@ becomes
+and(not(is_square_attacked(board, d_square, by_opponent)), and(not(is_square_attacked(board, c_square, by_opponent)), not(is_square_attacked(board, b_square, by_opponent))))
+@@ end
+
+@@ mutant castle_queenside_ignores_b_occupied
+@@ caught by illegal_castle_queenside_with_b_file_occupied
+and(is_empty(get_square(board, c_square)), is_empty(get_square(board, b_square)))
+@@ becomes
+and(is_empty(get_square(board, c_square)), or(true, is_empty(get_square(board, b_square))))
+@@ end
+
+@@ mutant castle_kingside_leaves_rook
+@@ caught by legal_seven_move_worst_case_for_budget
+apply_simple_move(board, (rank, 7), (rank, 5)) // rook h->f
+@@ becomes
+match true { true => board, false => apply_simple_move(board, (rank, 7), (rank, 5)), }
+@@ end
+
+@@ mutant rights_kept_when_rook_captured
+@@ caught by illegal_castle_with_visiting_rook_after_capture
+let touches_white_k_rook: bool = or(coords_equal(from, (0, 7)), coords_equal(to, (0, 7)));
+@@ becomes
+let touches_white_k_rook: bool = or(coords_equal(from, (0, 7)), and(false, coords_equal(to, (0, 7))));
+@@ end
+
+@@ mutant rights_kept_when_king_moves
+@@ caught by illegal_castle_after_king_moves_away
+let touches_white_king: bool = coords_equal(from, (0, 4));
+@@ becomes
+let touches_white_king: bool = and(false, coords_equal(from, (0, 4)));
+@@ end
+
+## En passant
+
+@@ mutant en_passant_keeps_captured_pawn
+@@ caught by illegal_en_passant_exposing_king_along_rank
+set_square(board, captured_square, None)
+@@ becomes
+match true { true => board, false => set_square(board, captured_square, None), }
+@@ end
+
+@@ mutant en_passant_right_never_expires
+@@ caught by illegal_en_passant_after_the_right_expires
+let new_en_passant_target: Option<Coord> = next_en_passant_target(is_white_mover, mover_type, from, to);
+@@ becomes
+let new_en_passant_target: Option<Coord> = match next_en_passant_target(is_white_mover, mover_type, from, to) { None => en_passant_target, Some(t: Coord) => Some(t), };
+@@ end
+
+@@ mutant en_passant_ignores_self_check
+@@ caught by illegal_en_passant_exposing_king_along_rank
+true => not(leaves_own_king_in_check_after_en_passant(board, is_white_mover, from, to)),
+@@ becomes
+true => or(true, not(leaves_own_king_in_check_after_en_passant(board, is_white_mover, from, to))),
+@@ end
+
+@@ mutant en_passant_uses_plain_self_check
+@@ caught by illegal_en_passant_exposing_king_along_rank
+true => not(leaves_own_king_in_check_after_en_passant(board, is_white_mover, from, to)),
+@@ becomes
+true => not(leaves_own_king_in_check(board, is_white_mover, from, to)),
+@@ end
+
+## King safety
+
+@@ mutant pieces_ignore_self_check
+@@ caught by perft4_illegal_f3e1
+match and(is_none::<PieceType>(promotion), geometry_ok) {
+                    false => false,
+                    true => not(leaves_own_king_in_check(board, is_white_mover, from, to)),
+@@ becomes
+match and(is_none::<PieceType>(promotion), geometry_ok) {
+                    false => false,
+                    true => or(true, not(leaves_own_king_in_check(board, is_white_mover, from, to))),
+@@ end
+
+@@ mutant king_ignores_self_check
+@@ caught by illegal_king_stepping_into_knight_attack_from_1_2
+false => match and(is_none::<PieceType>(promotion), is_king_step(from, to)) {
+                false => false,
+                true => not(leaves_own_king_in_check(board, is_white_mover, from, to)),
+@@ becomes
+false => match and(is_none::<PieceType>(promotion), is_king_step(from, to)) {
+                false => false,
+                true => or(true, not(leaves_own_king_in_check(board, is_white_mover, from, to))),
+@@ end
+
+@@ mutant pawn_ignores_self_check
+@@ caught by illegal_moving_into_check
+match and(geometry_ok, promotion_ok) {
+                false => false,
+                true => not(leaves_own_king_in_check(board, is_white_mover, from, to)),
+@@ becomes
+match and(geometry_ok, promotion_ok) {
+                false => false,
+                true => or(true, not(leaves_own_king_in_check(board, is_white_mover, from, to))),
+@@ end
+
+@@ mutant knight_attack_missing_direction
+@@ caught by illegal_king_stepping_into_knight_attack_from_m2_m1_black
+or(c1, or(c2, or(c3, or(c4, or(c5, or(c6, or(c7, c8)))))))
+@@ becomes
+or(c1, or(c2, or(c3, or(c4, or(c5, or(c6, or(c7, and(false, c8))))))))
+@@ end
+
+@@ mutant king_attack_missing_direction
+@@ caught by illegal_king_stepping_next_to_a_king_from_m1_m1_black
+or(n, or(s, or(e, or(w, or(ne, or(nw, or(se, sw)))))))
+@@ becomes
+or(n, or(s, or(e, or(w, or(ne, or(nw, or(se, and(false, sw))))))))
+@@ end
+
+@@ mutant pawn_attack_missing_direction
+@@ caught by illegal_king_moving_into_pawn_check
+let c2: bool = is_matching_pawn_at(board, coord_offset(target, behind, 1, Some(true), 1), by_white);
+    or(c1, c2)
+@@ becomes
+let c2: bool = is_matching_pawn_at(board, coord_offset(target, behind, 1, Some(true), 1), by_white);
+    or(c1, and(false, c2))
+@@ end
+
+@@ mutant bishop_ray_missing
+@@ caught by illegal_king_moving_into_corner_to_corner_diagonal_attack
+is_sliding_attacker_in_direction(sw, by_white, false),
+@@ becomes
+and(false, is_sliding_attacker_in_direction(sw, by_white, false)),
+@@ end
+
+@@ mutant rays_one_square_short
+@@ caught by illegal_moving_into_check
+None => f6,
+@@ becomes
+None => match true { true => None, false => f6, },
+@@ end
+
+@@ mutant path_check_one_square_short
+@@ caught by illegal_rook_slide_blocked_on_the_sixth_square
+let ok6: bool = or(reached6, is_empty(get_square(board, (r6, f6))));
+@@ becomes
+let ok6: bool = or(true, or(reached6, is_empty(get_square(board, (r6, f6)))));
+@@ end
+
+## Pawns and promotion
+
+@@ mutant double_push_from_any_rank
+@@ caught by illegal_pawn_double_push_from_non_starting_rank
+jet::eq_8(fr, start_rank),
+@@ becomes
+or(true, jet::eq_8(fr, start_rank)),
+@@ end
+
+@@ mutant double_push_over_a_piece
+@@ caught by kiwipete_illegal_c2c4
+is_empty(get_square(board, (forward, ff))),
+@@ becomes
+or(true, is_empty(get_square(board, (forward, ff)))),
+@@ end
+
+@@ mutant pawn_captures_straight_ahead
+@@ caught by illegal_pawn_pushing_into_occupied_square
+and(jet::eq_8(abs_diff_8(tf, ff), 1), not(is_empty(get_square(board, (tr, tf))))),
+@@ becomes
+and(jet::le_8(abs_diff_8(tf, ff), 1), not(is_empty(get_square(board, (tr, tf))))),
+@@ end
+
+@@ mutant promotion_to_king_allowed
+@@ caught by illegal_promotion_to_king
+PieceType::Pawn => false,
+        PieceType::King => false,
+    }
+@@ becomes
+PieceType::Pawn => false,
+        PieceType::King => true,
+    }
+@@ end
+
+@@ mutant promotion_always_to_queen
+@@ caught by legal_knight_moving_after_underpromotion
+true => white_piece(promotion),
+        false => black_piece(promotion),
+@@ becomes
+true => white_piece(match true { true => PieceType::Queen, false => promotion, }),
+        false => black_piece(match true { true => PieceType::Queen, false => promotion, }),
+@@ end
+
+@@ mutant missing_promotion_accepted
+@@ caught by illegal_promotion_missing_choice
+None => not(must_promote),
+@@ becomes
+None => or(true, not(must_promote)),
+@@ end
+
+## Basics
+
+@@ mutant coordinates_unchecked
+@@ caught by illegal_bishop_moving_to_an_off_board_square_on_its_diagonal
+match and(is_valid_coord(from), is_valid_coord(to)) {
+@@ becomes
+match and(is_valid_coord(from), or(true, is_valid_coord(to))) {
+@@ end
+
+@@ mutant source_coordinate_unchecked
+@@ caught by illegal_moving_from_an_off_board_square
+match and(is_valid_coord(from), is_valid_coord(to)) {
+@@ becomes
+match and(or(true, is_valid_coord(from)), is_valid_coord(to)) {
+@@ end
+
+@@ mutant capturing_own_pieces_allowed
+@@ caught by kiwipete_illegal_e1d2
+match and(right_color, not(destination_own_color)) {
+@@ becomes
+match and(right_color, or(true, not(destination_own_color))) {
+@@ end
+
+@@ mutant moving_opponent_pieces_allowed
+@@ caught by illegal_wrong_side_to_move
+match and(right_color, not(destination_own_color)) {
+@@ becomes
+match and(or(true, right_color), not(destination_own_color)) {
+@@ end
+
+@@ mutant king_steps_two_squares
+@@ caught by illegal_king_moving_two_squares_without_castling
+let close: bool = and(jet::le_8(dr, 1), jet::le_8(df, 1));
+@@ becomes
+let close: bool = and(jet::le_8(dr, 2), jet::le_8(df, 1));
+@@ end
+
+@@ mutant turn_does_not_pass
+@@ caught by legal_short_opening_sequence
+Color::White => Color::Black,
+        Color::Black => Color::White,
+@@ becomes
+Color::White => Color::White,
+        Color::Black => Color::White,
+@@ end
+
+@@ mutant stalemate_claim_ignores_check
+@@ caught by invalid_claim_while_in_check
+not(is_in_check(board, is_white_to_move))
+@@ becomes
+or(true, not(is_in_check(board, is_white_to_move)))
+@@ end
