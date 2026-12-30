@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check  # noqa: E402
 
-SECTION_SIZE = 40
+SECTION_SIZE = 25
 
 # Positions from the Chess Programming Wiki's "Perft Results" page, which
 # move generators are commonly tested against.

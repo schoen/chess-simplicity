@@ -83,6 +83,11 @@ kiwipete_legal_e2c4 | legal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/
 # Bd1
 kiwipete_legal_e2d1 | legal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1 | e2d1
 
+## kiwipete_2
+
+# Perft position 2 ("Kiwipete"): castling both ways for both sides, pins,
+# and pawns one step from promotion.
+
 # Bd3
 kiwipete_legal_e2d3 | legal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1 | e2d3
 
@@ -128,11 +133,6 @@ kiwipete_legal_f3f6 | legal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/
 # Qg3
 kiwipete_legal_f3g3 | legal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1 | f3g3
 
-## kiwipete_2
-
-# Perft position 2 ("Kiwipete"): castling both ways for both sides, pins,
-# and pawns one step from promotion.
-
 # Qg4
 kiwipete_legal_f3g4 | legal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1 | f3g4
 
@@ -164,6 +164,11 @@ kiwipete_illegal_a1a3 | illegal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBB
 # Not a move this piece can make.
 #! control: none
 kiwipete_illegal_a1a2 | illegal | r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1 | a1a2
+
+## kiwipete_3
+
+# Perft position 2 ("Kiwipete"): castling both ways for both sides, pins,
+# and pawns one step from promotion.
 
 # Not a move this piece can make.
 #! control: none
@@ -333,6 +338,11 @@ kiwipete_black_legal_e4g5 | legal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1P
 # Bxa3
 kiwipete_black_legal_e7a3 | legal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1PPQPB1/R3K2R b KQkq - 0 1 | e7a3
 
+## kiwipete_black_2
+
+# Kiwipete with the colors swapped and the board flipped, so that Black is
+# to move.
+
 # Bb4
 kiwipete_black_legal_e7b4 | legal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1PPQPB1/R3K2R b KQkq - 0 1 | e7b4
 
@@ -378,11 +388,6 @@ kiwipete_black_legal_f6f5 | legal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1P
 # Qg5
 kiwipete_black_legal_f6g5 | legal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1PPQPB1/R3K2R b KQkq - 0 1 | f6g5
 
-## kiwipete_black_2
-
-# Kiwipete with the colors swapped and the board flipped, so that Black is
-# to move.
-
 # Qg6
 kiwipete_black_legal_f6g6 | legal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1PPQPB1/R3K2R b KQkq - 0 1 | f6g6
 
@@ -414,6 +419,11 @@ kiwipete_black_illegal_d4c3 | illegal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1
 # Not a move this piece can make.
 #! control: none
 kiwipete_black_illegal_e4d3 | illegal | r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1PPQPB1/R3K2R b KQkq - 0 1 | e4d3
+
+## kiwipete_black_3
+
+# Kiwipete with the colors swapped and the board flipped, so that Black is
+# to move.
 
 # Not a move this piece can make.
 #! control: none
@@ -677,6 +687,11 @@ perft4_illegal_e4e5 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2
 #! control: remove b6
 perft4_illegal_f1e1 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1 | f1e1
 
+## perft4_2
+
+# Perft position 4: White is in check, with promotions available to both
+# sides.
+
 # Leaves the king in check.
 #! control: remove b6
 perft4_illegal_f3e1 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1 | f3e1
@@ -737,11 +752,6 @@ perft4_illegal_a1a2 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2
 #! control: remove d2
 perft4_illegal_d1d4 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1 | d1d4
 
-## perft4_2
-
-# Perft position 4: White is in check, with promotions available to both
-# sides.
-
 # Not a move this piece can make.
 #! control: none
 perft4_illegal_d1d2 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1 | d1d2
@@ -781,6 +791,11 @@ perft4_illegal_a4a3 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2
 # Not a move this piece can make.
 #! control: none
 perft4_illegal_b4a4 | illegal | r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1 | b4a4
+
+## perft4_3
+
+# Perft position 4: White is in check, with promotions available to both
+# sides.
 
 # Not a move this piece can make.
 #! control: none
@@ -882,6 +897,11 @@ perft5_legal_d1d5 | legal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ 
 # Qd6
 perft5_legal_d1d6 | legal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8 | d1d6
 
+## perft5_2
+
+# Perft position 5: a promotion by capture, and a knight forking the
+# king's side.
+
 # dxc8=B
 perft5_legal_d7c8b | legal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8 | d7c8b
 
@@ -927,11 +947,6 @@ perft5_legal_g2g3 | legal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ 
 # g4
 perft5_legal_g2g4 | legal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8 | g2g4
 
-## perft5_2
-
-# Perft position 5: a promotion by capture, and a knight forking the
-# king's side.
-
 # Rf1
 perft5_legal_h1f1 | legal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8 | h1f1
 
@@ -967,6 +982,11 @@ perft5_illegal_c1b1 | illegal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w
 # Blocked by another piece.
 #! control: remove c2
 perft5_illegal_d1b3 | illegal | rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8 | d1b3
+
+## perft5_3
+
+# Perft position 5: a promotion by capture, and a knight forking the
+# king's side.
 
 # Not a move this piece can make.
 #! control: none

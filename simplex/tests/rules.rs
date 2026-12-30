@@ -93,7 +93,7 @@ move_sections! {
     // moves.txt
     pieces, pawns, promotion, en_passant, castling, king_safety, sequences,
     // generated.txt
-    kiwipete_1, kiwipete_2, kiwipete_black_1, kiwipete_black_2, perft3, perft4_1, perft4_2, perft5_1, perft5_2,
+    kiwipete_1, kiwipete_2, kiwipete_3, kiwipete_black_1, kiwipete_black_2, kiwipete_black_3, perft3, perft4_1, perft4_2, perft4_3, perft5_1, perft5_2, perft5_3,
 }
 
 /// The sections of `fixtures/stalemate.txt`, one test each.
