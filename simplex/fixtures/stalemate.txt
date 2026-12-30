@@ -7,6 +7,9 @@
 #   can still be refuted by a legal move; see the moves fixtures.
 # - Only the board and the side to move in the FEN are used.
 #
+# An invalid claim needs a `#! control:` line, as in moves.txt, whose edits
+# make the claim valid.
+#
 # Each `## name` line starts a section, which the unit tests run as one group.
 
 ## claims
@@ -26,4 +29,5 @@ valid_claim_precondition_met_but_actually_refutable | valid | k7/8/8/8/8/8/8/7K 
 # Black king a8, white rook a1: direct check along the a-file. Can't
 # claim stalemate while in check -- that would be checkmate, not
 # stalemate.
+#! control: remove a1
 invalid_claim_while_in_check | invalid | k7/8/8/8/8/8/8/R6K b - - 0 1
