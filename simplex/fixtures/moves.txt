@@ -634,3 +634,251 @@ illegal_moving_the_pawn_captured_en_passant | illegal | 4k3/8/8/3pP3/8/8/8/K7 w 
 # The knight lands on d6, the en passant square, without capturing en
 # passant, so the pawn on d5 is still there for Black to move.
 legal_pawn_moving_after_a_knight_stopped_on_the_en_passant_square | legal | 7k/8/8/3p4/4N3/8/8/K7 w - d6 0 1 | e4d6 d5d4
+
+## board_limits
+
+# A slide the full length of the board has 6 squares between the start and
+# the destination; here the last of them, g1, is occupied.
+#! control: remove g1
+illegal_rook_slide_blocked_on_the_sixth_square | illegal | 4k3/8/8/8/8/8/7K/R5N1 w - - 0 1 | a1h1
+
+# The same along a diagonal: g7 lies between a1 and h8.
+#! control: remove g7
+illegal_bishop_slide_blocked_on_the_sixth_square | illegal | 4k2r/6n1/8/8/8/8/8/B6K w - - 0 1 | a1h8
+
+# A queen along a file, blocked on a7, the last square before a8.
+#! control: remove a7
+illegal_queen_slide_blocked_on_the_sixth_square | illegal | r3k3/p7/8/8/8/8/8/Q6K w - - 0 1 | a1a8
+
+# Control for the cases above: the full diagonal with nothing in the way.
+legal_bishop_slide_the_full_length_of_the_board | legal | 4k2r/8/8/8/8/8/8/B6K w - - 0 1 | a1h8
+
+# Off-board destinations that a piece's movement rule accepts by arithmetic
+# alone: (0,0) to (15,15) is a diagonal, (0,0) to (0,15) stays on a rank,
+# and (7,7) to (8,9) is a knight's jump. Only the coordinate check rejects
+# them; without it, writing to an off-board square drops the piece.
+#! control: none
+illegal_bishop_moving_to_an_off_board_square_on_its_diagonal | illegal | 4k3/8/8/8/8/8/8/B6K w - - 0 1 | a1(15,15)
+
+#! control: none
+illegal_rook_moving_to_an_off_board_square_on_its_rank | illegal | 4k3/8/8/8/8/8/7K/R7 w - - 0 1 | a1(0,15)
+
+#! control: none
+illegal_knight_jumping_off_the_board | illegal | k6N/8/8/8/8/8/8/7K w - - 0 1 | h8(8,9)
+
+# An off-board source square. Reading (8,1) would alias to b8, where a
+# white knight stands, and (8,1) to (6,0) is a knight's jump.
+#! control: none
+illegal_moving_from_an_off_board_square | illegal | 1N2k3/8/8/8/8/8/8/7K w - - 0 1 | (8,1)a7
+
+## attack_directions_1
+
+# The black knight attacks the king's destination from 1 rank above and 2 files to the right of it.
+#! control: remove c2
+illegal_king_stepping_into_knight_attack_from_1_2 | illegal | 8/8/8/8/8/8/K1n5/2k5 w - - 0 1 | a2a1
+
+# The white knight attacks the king's destination from 1 rank below and 2 files to the right of it. (Colors swapped.)
+#! control: remove c7
+illegal_king_stepping_into_knight_attack_from_m1_2_black | illegal | 2K5/k1N5/8/8/8/8/8/8 b - - 0 1 | a7a8
+
+# The black knight attacks the king's destination from 1 rank above and 2 files to the left of it.
+#! control: remove a2
+illegal_king_stepping_into_knight_attack_from_1_m2 | illegal | 8/8/8/8/8/8/n1K5/k7 w - - 0 1 | c2c1
+
+# The white knight attacks the king's destination from 1 rank below and 2 files to the left of it. (Colors swapped.)
+#! control: remove a7
+illegal_king_stepping_into_knight_attack_from_m1_m2_black | illegal | K7/N1k5/8/8/8/8/8/8 b - - 0 1 | c7c8
+
+# The black knight attacks the king's destination from 1 rank below and 2 files to the right of it.
+#! control: remove c1
+illegal_king_stepping_into_knight_attack_from_m1_2 | illegal | 8/8/8/8/8/K7/8/2nk4 w - - 0 1 | a3a2
+
+# The white knight attacks the king's destination from 1 rank above and 2 files to the right of it. (Colors swapped.)
+#! control: remove c8
+illegal_king_stepping_into_knight_attack_from_1_2_black | illegal | 2NK4/8/k7/8/8/8/8/8 b - - 0 1 | a6a7
+
+# The black knight attacks the king's destination from 1 rank below and 2 files to the left of it.
+#! control: remove a1
+illegal_king_stepping_into_knight_attack_from_m1_m2 | illegal | 8/8/8/8/8/2K5/8/n3k3 w - - 0 1 | c3c2
+
+# The white knight attacks the king's destination from 1 rank above and 2 files to the left of it. (Colors swapped.)
+#! control: remove a8
+illegal_king_stepping_into_knight_attack_from_1_m2_black | illegal | N3K3/8/2k5/8/8/8/8/8 b - - 0 1 | c6c7
+
+# The black knight attacks the king's destination from 2 ranks above and 1 file to the right of it.
+#! control: remove b3
+illegal_king_stepping_into_knight_attack_from_2_1 | illegal | 8/8/8/8/8/1n6/K7/2k5 w - - 0 1 | a2a1
+
+# The white knight attacks the king's destination from 2 ranks below and 1 file to the right of it. (Colors swapped.)
+#! control: remove b6
+illegal_king_stepping_into_knight_attack_from_m2_1_black | illegal | 2K5/k7/1N6/8/8/8/8/8 b - - 0 1 | a7a8
+
+# The black knight attacks the king's destination from 2 ranks above and 1 file to the left of it.
+#! control: remove a3
+illegal_king_stepping_into_knight_attack_from_2_m1 | illegal | 8/8/8/8/8/n7/1K6/3k4 w - - 0 1 | b2b1
+
+# The white knight attacks the king's destination from 2 ranks below and 1 file to the left of it. (Colors swapped.)
+#! control: remove a6
+illegal_king_stepping_into_knight_attack_from_m2_m1_black | illegal | 3K4/1k6/N7/8/8/8/8/8 b - - 0 1 | b7b8
+
+# The black knight attacks the king's destination from 2 ranks below and 1 file to the right of it.
+#! control: remove b1
+illegal_king_stepping_into_knight_attack_from_m2_1 | illegal | 8/8/8/8/K7/8/8/kn6 w - - 0 1 | a4a3
+
+# The white knight attacks the king's destination from 2 ranks above and 1 file to the right of it. (Colors swapped.)
+#! control: remove b8
+illegal_king_stepping_into_knight_attack_from_2_1_black | illegal | KN6/8/8/k7/8/8/8/8 b - - 0 1 | a5a6
+
+# The black knight attacks the king's destination from 2 ranks below and 1 file to the left of it.
+#! control: remove a1
+illegal_king_stepping_into_knight_attack_from_m2_m1 | illegal | 8/8/8/8/1K6/8/8/nk6 w - - 0 1 | b4b3
+
+# The white knight attacks the king's destination from 2 ranks above and 1 file to the left of it. (Colors swapped.)
+#! control: remove a8
+illegal_king_stepping_into_knight_attack_from_2_m1_black | illegal | NK6/8/8/1k6/8/8/8/8 b - - 0 1 | b5b6
+
+# The black king attacks the king's destination from north of it.
+#! control: remove a3; put a4 k
+illegal_king_stepping_next_to_a_king_from_1_0 | illegal | 8/8/8/8/8/k7/8/K7 w - - 0 1 | a1a2
+
+# The white king attacks the king's destination from south of it. (Colors swapped.)
+#! control: remove a6; put a5 K
+illegal_king_stepping_next_to_a_king_from_m1_0_black | illegal | k7/8/K7/8/8/8/8/8 b - - 0 1 | a8a7
+
+# The black king attacks the king's destination from south of it.
+#! control: remove a1; put c1 k
+illegal_king_stepping_next_to_a_king_from_m1_0 | illegal | 8/8/8/8/8/K7/8/k7 w - - 0 1 | a3a2
+
+# The white king attacks the king's destination from north of it. (Colors swapped.)
+#! control: remove a8; put c8 K
+illegal_king_stepping_next_to_a_king_from_1_0_black | illegal | K7/8/k7/8/8/8/8/8 b - - 0 1 | a6a7
+
+# The black king attacks the king's destination from east of it.
+#! control: remove c1; put d1 k
+illegal_king_stepping_next_to_a_king_from_0_1 | illegal | 8/8/8/8/8/8/8/K1k5 w - - 0 1 | a1b1
+
+# The white king attacks the king's destination from east of it. (Colors swapped.)
+#! control: remove c8; put d8 K
+illegal_king_stepping_next_to_a_king_from_0_1_black | illegal | k1K5/8/8/8/8/8/8/8 b - - 0 1 | a8b8
+
+# The black king attacks the king's destination from west of it.
+#! control: remove a1; put a3 k
+illegal_king_stepping_next_to_a_king_from_0_m1 | illegal | 8/8/8/8/8/8/8/k1K5 w - - 0 1 | c1b1
+
+# The white king attacks the king's destination from west of it. (Colors swapped.)
+#! control: remove a8; put a6 K
+illegal_king_stepping_next_to_a_king_from_0_m1_black | illegal | K1k5/8/8/8/8/8/8/8 b - - 0 1 | c8b8
+
+# The black king attacks the king's destination from north-east of it.
+#! control: remove c2; put d1 k
+illegal_king_stepping_next_to_a_king_from_1_1 | illegal | 8/8/8/8/8/8/2k5/K7 w - - 0 1 | a1b1
+
+# The white king attacks the king's destination from south-east of it. (Colors swapped.)
+#! control: remove c7; put d8 K
+illegal_king_stepping_next_to_a_king_from_m1_1_black | illegal | k7/2K5/8/8/8/8/8/8 b - - 0 1 | a8b8
+
+## attack_directions_2
+
+# The black king attacks the king's destination from north-west of it.
+#! control: remove a2; put a3 k
+illegal_king_stepping_next_to_a_king_from_1_m1 | illegal | 8/8/8/8/8/8/k7/2K5 w - - 0 1 | c1b1
+
+# The white king attacks the king's destination from south-west of it. (Colors swapped.)
+#! control: remove a7; put a6 K
+illegal_king_stepping_next_to_a_king_from_m1_m1_black | illegal | 2k5/K7/8/8/8/8/8/8 b - - 0 1 | c8b8
+
+# The black king attacks the king's destination from south-east of it.
+#! control: remove b1; put c1 k
+illegal_king_stepping_next_to_a_king_from_m1_1 | illegal | 8/8/8/8/8/K7/8/1k6 w - - 0 1 | a3a2
+
+# The white king attacks the king's destination from north-east of it. (Colors swapped.)
+#! control: remove b8; put c8 K
+illegal_king_stepping_next_to_a_king_from_1_1_black | illegal | 1K6/8/k7/8/8/8/8/8 b - - 0 1 | a6a7
+
+# The black king attacks the king's destination from south-west of it.
+#! control: remove a1; put d1 k
+illegal_king_stepping_next_to_a_king_from_m1_m1 | illegal | 8/8/8/8/8/1K6/8/k7 w - - 0 1 | b3b2
+
+# The white king attacks the king's destination from north-west of it. (Colors swapped.)
+#! control: remove a8; put d8 K
+illegal_king_stepping_next_to_a_king_from_1_m1_black | illegal | K7/8/1k6/8/8/8/8/8 b - - 0 1 | b6b7
+
+# The black pawn attacks the king's destination from north-west of it.
+#! control: remove a2
+illegal_king_stepping_into_pawn_attack_from_1_m1 | illegal | 8/8/8/8/8/8/pK6/3k4 w - - 0 1 | b2b1
+
+# The white pawn attacks the king's destination from south-west of it. (Colors swapped.)
+#! control: remove a7
+illegal_king_stepping_into_pawn_attack_from_m1_m1_black | illegal | 3K4/Pk6/8/8/8/8/8/8 b - - 0 1 | b7b8
+
+# The black pawn attacks the king's destination from north-east of it.
+#! control: remove b2
+illegal_king_stepping_into_pawn_attack_from_1_1 | illegal | 8/8/8/8/8/8/Kp6/2k5 w - - 0 1 | a2a1
+
+# The white pawn attacks the king's destination from south-east of it. (Colors swapped.)
+#! control: remove b7
+illegal_king_stepping_into_pawn_attack_from_m1_1_black | illegal | 2K5/kP6/8/8/8/8/8/8 b - - 0 1 | a7a8
+
+# The black rook attacks the king's destination from north of it.
+#! control: remove a4
+illegal_king_stepping_into_rook_attack_from_1_0 | illegal | 8/8/8/8/r7/8/8/1K1k4 w - - 0 1 | b1a1
+
+# The white rook attacks the king's destination from south of it. (Colors swapped.)
+#! control: remove a5
+illegal_king_stepping_into_rook_attack_from_m1_0_black | illegal | 1k1K4/8/8/R7/8/8/8/8 b - - 0 1 | b8a8
+
+# The black rook attacks the king's destination from south of it.
+#! control: remove a1
+illegal_king_stepping_into_rook_attack_from_m1_0 | illegal | 8/8/8/8/1K6/8/8/rk6 w - - 0 1 | b4a4
+
+# The white rook attacks the king's destination from north of it. (Colors swapped.)
+#! control: remove a8
+illegal_king_stepping_into_rook_attack_from_1_0_black | illegal | RK6/8/8/1k6/8/8/8/8 b - - 0 1 | b5a5
+
+# The black rook attacks the king's destination from east of it.
+#! control: remove d1
+illegal_king_stepping_into_rook_attack_from_0_1 | illegal | 8/8/8/8/8/8/K7/3rk3 w - - 0 1 | a2a1
+
+# The white rook attacks the king's destination from east of it. (Colors swapped.)
+#! control: remove d8
+illegal_king_stepping_into_rook_attack_from_0_1_black | illegal | 3RK3/k7/8/8/8/8/8/8 b - - 0 1 | a7a8
+
+# The black rook attacks the king's destination from west of it.
+#! control: remove a1
+illegal_king_stepping_into_rook_attack_from_0_m1 | illegal | 8/8/8/8/8/8/3K4/r4k2 w - - 0 1 | d2d1
+
+# The white rook attacks the king's destination from west of it. (Colors swapped.)
+#! control: remove a8
+illegal_king_stepping_into_rook_attack_from_0_m1_black | illegal | R4K2/3k4/8/8/8/8/8/8 b - - 0 1 | d7d8
+
+# The black bishop attacks the king's destination from north-east of it.
+#! control: remove d4
+illegal_king_stepping_into_bishop_attack_from_1_1 | illegal | 8/8/8/8/3b4/8/K7/2k5 w - - 0 1 | a2a1
+
+# The white bishop attacks the king's destination from south-east of it. (Colors swapped.)
+#! control: remove d5
+illegal_king_stepping_into_bishop_attack_from_m1_1_black | illegal | 2K5/k7/8/3B4/8/8/8/8 b - - 0 1 | a7a8
+
+# The black bishop attacks the king's destination from north-west of it.
+#! control: remove a4
+illegal_king_stepping_into_bishop_attack_from_1_m1 | illegal | 8/8/8/8/b7/8/3K4/k7 w - - 0 1 | d2d1
+
+# The white bishop attacks the king's destination from south-west of it. (Colors swapped.)
+#! control: remove a5
+illegal_king_stepping_into_bishop_attack_from_m1_m1_black | illegal | K7/3k4/8/B7/8/8/8/8 b - - 0 1 | d7d8
+
+# The black bishop attacks the king's destination from south-east of it.
+#! control: remove d1
+illegal_king_stepping_into_bishop_attack_from_m1_1 | illegal | 8/8/8/K7/8/8/8/k2b4 w - - 0 1 | a5a4
+
+# The white bishop attacks the king's destination from north-east of it. (Colors swapped.)
+#! control: remove d8
+illegal_king_stepping_into_bishop_attack_from_1_1_black | illegal | K2B4/8/8/8/k7/8/8/8 b - - 0 1 | a4a5
+
+# The black bishop attacks the king's destination from south-west of it.
+#! control: remove a1
+illegal_king_stepping_into_bishop_attack_from_m1_m1 | illegal | 8/8/8/3K4/8/8/8/bk6 w - - 0 1 | d5d4
+
+# The white bishop attacks the king's destination from north-west of it. (Colors swapped.)
+#! control: remove a8
+illegal_king_stepping_into_bishop_attack_from_1_m1_black | illegal | BK6/8/8/8/3k4/8/8/8 b - - 0 1 | d4d5
