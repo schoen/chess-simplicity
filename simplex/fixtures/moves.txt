@@ -63,6 +63,29 @@ illegal_queen_moving_through_an_enemy_piece | illegal | 4k3/8/8/8/3n4/8/8/3QK3 w
 # otherwise look like a short king move.
 illegal_null_move_by_king | illegal | 4k3/8/8/8/8/8/8/4K3 w - - 0 1 | e1e1
 
+# h1 and a2 are next to each other in a square numbering that runs
+# along the ranks, but not on the board.
+illegal_king_wrapping_around_the_board_edge | illegal | 4k3/8/8/8/8/8/8/7K w - - 0 1 | h1a2
+
+# A file difference of 6, which a wrapping file subtraction would
+# confuse with a knight's file step.
+illegal_knight_wrapping_around_the_board_edge | illegal | 4k3/8/8/8/8/8/8/K6N w - - 0 1 | h1b2
+
+# The next square after h1 in rank order, but neither the same rank
+# nor the same file.
+illegal_rook_wrapping_around_the_board_edge | illegal | 4k3/8/8/8/8/8/8/K6R w - - 0 1 | h1a2
+
+# One rank up and seven files across: not a diagonal.
+illegal_bishop_wrapping_around_the_board_edge | illegal | 4k3/8/8/8/8/8/7B/K7 w - - 0 1 | h2a3
+
+illegal_queen_moving_like_a_knight | illegal | 4k3/8/8/8/8/8/8/K2Q4 w - - 0 1 | d1e3
+
+illegal_rook_moving_diagonally | illegal | 4k3/8/8/8/8/8/8/K2R4 w - - 0 1 | d1e2
+
+illegal_bishop_moving_along_a_file | illegal | 4k3/8/8/8/8/8/8/K2B4 w - - 0 1 | d1d2
+
+illegal_knight_capturing_own_piece | illegal | 4k3/8/8/8/8/2P5/8/KN6 w - - 0 1 | b1c3
+
 ## pawns
 
 legal_opening_pawn_push | legal | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | e2e4
@@ -101,6 +124,16 @@ illegal_pawn_capturing_backward | illegal | 7k/8/8/8/4P3/3n4/8/K7 w - - 0 1 | e4
 # e3 is empty, but the destination e4 isn't, and a pawn can't capture
 # straight ahead.
 illegal_pawn_double_push_onto_occupied_square | illegal | 4k3/8/8/8/4n3/8/4P3/4K3 w - - 0 1 | e2e4
+
+# a4 and h5 are one rank apart and seven files apart.
+illegal_pawn_capturing_across_the_board_edge | illegal | 4k3/8/8/7p/P7/8/8/4K3 w - - 0 1 | a4h5
+
+# The Black counterpart of `illegal_pawn_capturing_across_the_board_edge`.
+illegal_black_pawn_capturing_across_the_board_edge | illegal | 4k3/8/8/7p/P7/8/8/4K3 b - - 0 1 | h5a4
+
+legal_black_pawn_double_push | legal | 4k3/3p4/8/8/8/8/8/4K3 b - - 0 1 | d7d5
+
+illegal_black_pawn_double_push_from_non_starting_rank | illegal | 4k3/8/3p4/8/8/8/8/4K3 b - - 0 1 | d6d4
 
 ## promotion
 
@@ -177,6 +210,17 @@ legal_en_passant_right_after_double_push | legal | 4k3/3p4/8/4P3/8/8/8/4K3 b - -
 # En passant is allowed only on the move right after the double push.
 # Here White waits a move, so the capture comes too late.
 illegal_en_passant_after_the_right_expires | illegal | 4k3/3p4/8/4P3/8/8/8/4K3 b - - 0 1 | d7d5 e1e2 e8d8 e5d6
+
+# White has just played d2-d4.
+legal_black_en_passant | legal | 4k3/8/8/8/3Pp3/8/8/4K3 b - d3 0 1 | e4d3
+
+# The bishop on h8 pins the pawn on e5 against the king on a1, along the
+# a1-h8 diagonal. Capturing en passant takes it off the diagonal.
+illegal_en_passant_by_a_diagonally_pinned_pawn | illegal | 4k2b/8/8/3pP3/8/8/8/K7 w - d6 0 1 | e5d6
+
+# Capturing moves the e5 pawn off the e-file, so the rook on e1 checks
+# the king on e8.
+legal_en_passant_giving_discovered_check | legal | 4k3/8/8/3pP3/8/8/8/K3R3 w - d6 0 1 | e5d6
 
 ## castling
 
@@ -262,6 +306,15 @@ illegal_black_castle_through_check | illegal | 4k2r/8/8/8/8/8/8/4KR2 b k - 0 1 |
 # The h8 rook leaves and comes back, which permanently clears Black's
 # kingside right.
 illegal_black_castle_after_rook_moves_away | illegal | 4k2r/8/8/8/8/8/8/4K3 b k - 0 1 | h8h7 e1d1 h7h8 d1e1 e8g8
+
+# The rook on g8 attacks g1, the king's destination.
+illegal_castle_into_check | illegal | 4k1r1/8/8/8/8/8/8/R3K2R w KQ - 0 1 | e1g1
+
+# The rook on d1 attacks d8, which the king passes through.
+illegal_black_castle_queenside_through_check | illegal | r3k2r/8/8/8/8/8/8/3RK3 b kq - 0 1 | e8c8
+
+# The rook on c8 attacks c1, the king's destination.
+illegal_castle_queenside_into_check | illegal | 2r1k3/8/8/8/8/8/8/R3K2R w KQ - 0 1 | e1c1
 
 ## king_safety
 
@@ -387,6 +440,48 @@ illegal_king_capturing_a_protected_pawn | illegal | 7k/8/8/8/5n2/8/4p3/4K3 w - -
 # f5, where it doesn't protect e2.
 legal_king_capturing_an_unprotected_pawn | legal | 7k/8/8/5n2/8/8/4p3/4K3 w - - 0 1 | e1e2
 
+# The bishop on b2 is pinned by the bishop on d4, but sliding along the
+# pin line keeps it between the attacker and the king.
+legal_pinned_bishop_moving_along_the_pin_line | legal | 7k/8/8/8/3b4/8/1B6/K7 w - - 0 1 | b2c3
+
+# The board from `legal_pinned_bishop_moving_along_the_pin_line`: leaving
+# the diagonal exposes the king on a1 to the bishop on d4.
+illegal_pinned_bishop_moving_off_the_pin_line | illegal | 7k/8/8/8/3b4/8/1B6/K7 w - - 0 1 | b2a3
+
+# A pinned knight can never move: every knight move leaves the line.
+illegal_pinned_knight_moving | illegal | 4r2k/8/8/8/8/8/4N3/4K3 w - - 0 1 | e2c3
+
+# Capturing the pinning piece along the pin line is allowed.
+legal_pinned_queen_capturing_the_pinner_on_a_diagonal | legal | 7k/8/8/8/3b4/8/1Q6/K7 w - - 0 1 | b2d4
+
+# The pawn on b2 is pinned diagonally by the bishop on c3, and captures it.
+legal_pinned_pawn_capturing_the_pinner | legal | 7k/8/8/8/8/2b5/1P6/K7 w - - 0 1 | b2c3
+
+# The board from `legal_pinned_pawn_capturing_the_pinner`: pushing leaves
+# the diagonal and exposes the king.
+illegal_diagonally_pinned_pawn_pushing | illegal | 7k/8/8/8/8/2b5/1P6/K7 w - - 0 1 | b2b3
+
+# The rook on e8 checks the king on e1, and the white rook blocks on e2.
+legal_blocking_a_check | legal | 4r2k/8/8/8/8/8/3R4/4K3 w - - 0 1 | d2e2
+
+# As in `legal_blocking_a_check`, but the bishop on a5 pins the rook on d2
+# against the king: the block would open the diagonal.
+illegal_blocking_a_check_with_a_pinned_piece | illegal | 4r2k/8/8/b7/8/8/3R4/4K3 w - - 0 1 | d2e2
+
+# A knight's check can't be blocked: the king must move or the knight
+# must be captured.
+illegal_blocking_a_knight_check | illegal | 7k/8/8/8/8/3n4/8/R3K3 w - - 0 1 | a1d1
+
+# The bishop on c3 checks along a1-h8, and b2 is still on that diagonal.
+illegal_king_retreating_along_the_checking_diagonal | illegal | 7k/8/8/8/8/2b5/8/K7 w - - 0 1 | a1b2
+
+# Moving the knight off the e-file gives check from the rook. Giving check
+# is legal; only leaving one's own king in check isn't.
+legal_discovered_check | legal | 4k3/8/8/8/8/8/4N3/4R2K w - - 0 1 | e2c3
+
+# A king moves one square, except when castling.
+illegal_king_moving_two_squares_without_castling | illegal | 4k3/8/8/8/8/8/8/4K3 w - - 0 1 | e1e3
+
 ## sequences
 
 legal_short_opening_sequence | legal | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | e2e4 e7e5 b1c3
@@ -427,3 +522,28 @@ legal_stalemate_claim_refutation | legal | k7/8/8/8/8/8/8/7K b - - 0 1 | a8a7
 # Budget padding has to cover this, not just the shorter tests.
 # White pawn on f2: keeps the f1 rook off f8 after O-O
 legal_seven_move_worst_case_for_budget | legal | r3k2r/1P1p4/8/4P3/8/8/1p3P2/R3K2R w KQkq - 0 1 | e1g1 d7d5 e5d6 e8g8 b7b8q b2b1q a1b1
+
+# Castling must move the rook from h1 to f1, or Rf1-f7 would have no rook
+# to move.
+legal_rook_moving_after_castling_moved_it | legal | 4k3/8/8/8/8/8/8/4K2R w K - 0 1 | e1g1 e8d8 f1f7
+
+# After castling, h1 is empty: the rook is on f1.
+illegal_rook_moving_from_its_square_before_castling | illegal | 4k3/8/8/8/8/8/8/4K2R w K - 0 1 | e1g1 e8d8 h1h7
+
+# The promoted piece is a knight and moves like one.
+legal_knight_moving_after_underpromotion | legal | k7/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7e8n a8b7 e8d6
+
+# The promoted piece is a knight, not a queen.
+illegal_underpromoted_knight_moving_like_a_queen | illegal | k7/4P3/8/8/8/8/8/4K3 w - - 0 1 | e7e8n a8b7 e8e4
+
+# exd6 e.p. removes the pawn on d5 and moves the one on e5 off the fifth
+# rank, so the rook can cross it. If the captured pawn stayed on the
+# board, the rook would be blocked.
+legal_rook_crossing_the_rank_cleared_by_en_passant | legal | 4k3/8/8/R2pP3/8/8/8/K7 w - d6 0 1 | e5d6 e8f8 a5g5
+
+# After exd6 e.p., the pawn that was on d5 is gone, so Black can't move it.
+illegal_moving_the_pawn_captured_en_passant | illegal | 4k3/8/8/3pP3/8/8/8/K7 w - d6 0 1 | e5d6 d5d4
+
+# The knight lands on d6, the en passant square, without capturing en
+# passant, so the pawn on d5 is still there for Black to move.
+legal_pawn_moving_after_a_knight_stopped_on_the_en_passant_square | legal | 7k/8/8/3p4/4N3/8/8/K7 w - d6 0 1 | e4d6 d5d4
