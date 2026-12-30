@@ -91,8 +91,9 @@ piece, far beyond what one transaction can afford. So stalemate is
   `is_legal_move` (`refutes_stalemate_claim` is exactly that). A refuted
   claimant forfeits.
 
-The incentives line up because listing legal moves is expensive on chain
-but trivial off chain. The opponent profits from a refutation, so the
+This is an instance of a general pattern, described in
+[claim-and-rebut.md](claim-and-rebut.md). The incentives line up because
+listing legal moves is expensive on chain but trivial off chain. The opponent profits from a refutation, so the
 opponent will look for one, and any move generator finds one instantly if
 it exists. The chain only ever checks one move.
 

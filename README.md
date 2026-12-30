@@ -19,6 +19,7 @@ Elements regtest node.
 | `simplex/mutants.txt`, `simplex/tests/mutants.rs` | Mutation testing: small deliberate bugs in the contract, each of which the fixtures should catch. |
 | `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node, for a selection of the fixtures. |
 | `notes/rules-design.md` | How the contract checks moves and stalemate claims. |
+| `notes/claim-and-rebut.md` | The claim-and-rebut pattern behind the stalemate claim, and where else it applies. |
 | `notes/covenant-design.md` | The planned covenant: game setup, moves, endings, and the prize pool. |
 
 ## Running the tests
