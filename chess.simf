@@ -1,0 +1,1555 @@
+simc "0.10.0";
+
+// SimplicityHL chess contract: the rules of chess, checked move by move.
+//
+// The representation favors readability over compactness, since the point
+// of this project is to show idiomatic SimplicityHL, not to minimize bytes.
+// In short:
+//   - Categorical data (color, piece type) becomes an `enum`.
+//   - Ordinal/arithmetic data (rank, file) stays a plain integer.
+//   - "A square that might hold a piece" is the built-in `Option`, not a
+//     hand-rolled Empty/Occupied enum -- Option already means exactly that.
+//
+// SimplicityHL has no dynamic array indexing, so square and rank lookups
+// are hand-built selections over an 8-bit index (see select_square8).
+
+enum Color {
+    White,
+    Black,
+}
+
+enum PieceType {
+    Pawn,
+    Knight,
+    Bishop,
+    Rook,
+    Queen,
+    King,
+}
+
+type Piece = (Color, PieceType);
+
+// A board square: either empty, or occupied by a piece of some color and type.
+type Square = Option<Piece>;
+
+type Rank = [Square; 8];
+type Board = [Rank; 8];
+
+// A board coordinate: (rank, file), each in 0..=7. Plain integers, not an
+// enum -- see the file header. We use u8 throughout (rather than the
+// tighter u4) purely to avoid constant casting: SimplicityHL's comparison
+// and arithmetic jets only exist at 8 bits and up, so every u4 coordinate
+// would need lifting to u8 before doing anything with it anyway.
+//
+// `Coord` is used on functions that conceptually take "a place on the
+// board" -- get_square/set_square and the whole move-legality family below.
+// It is deliberately NOT used on the purely internal rank/file traversal
+// helpers (get_rank, select_square8, step_towards, ...), since those work
+// one axis at a time by construction; a bare rank index isn't "a
+// coordinate," it's half of one, so forcing `Coord` there would be less
+// natural, not more.
+type Coord = (u8, u8);
+
+// Whether each side still has the right to castle on each side. Once lost
+// (the king or that rook has moved, or that rook has been captured on its
+// home square) a right can never be regained, so this is a purely
+// monotonic, one-way-narrowing piece of state. Neither this nor
+// `en_passant_target` below needs the game's history, just a small summary
+// carried forward from move to move.
+//
+// Deliberately a plain tuple of bools, not a named-field struct or an
+// enum: these are four independent binary flags, not a small set of named
+// discrete choices, so a struct-with-labeled-fields is what we'd reach for
+// if SimplicityHL had one (it doesn't -- positional tuples only), and an
+// enum would be the wrong tool entirely (16 variants to spell out every
+// combination of 4 independent flags would be far less readable than four
+// bools).
+type CastlingRights = (bool, bool, bool, bool);
+// (white_kingside, white_queenside, black_kingside, black_queenside)
+
+// The complete state needed to judge whether a move is legal, beyond the
+// move itself. `en_passant_target` is `Some` only immediately after a
+// two-square pawn push, and only until the very next move -- it is
+// recomputed fresh each move, not accumulated.
+//
+// The rules below assume that play started from the standard starting
+// position, with all four castling rights, and that every later state came
+// from applying legal moves to it. Some checks depend on that history
+// rather than verifying it: castling, for example, trusts that a side still
+// holding a castling right has its king on its home square, and it doesn't
+// check where the king actually starts. A state that couldn't arise in a
+// real game, such as one holding a castling right with the king elsewhere,
+// may be judged incorrectly. Tests can still construct convenient
+// positions, as long as those positions are consistent with some game.
+type GameState = (Board, Color, CastlingRights, Option<Coord>, u8);
+// (board, side_to_move, castling_rights, en_passant_target, halfmove_clock)
+
+// A proposed move, exactly the shape `is_legal_move` takes beyond the
+// `GameState` itself: (from, to, promotion). `apply_move_step`, and the
+// `List<Move, N>` move-sequence witness it folds over, use it too.
+type Move = (Coord, Coord, Option<PieceType>);
+
+fn idx_eq(idx: u8, target: u8) -> bool {
+    jet::eq_8(idx, target)
+}
+
+// Select one of 8 Squares by an 8-bit index (0..=7 expected; larger
+// indices select v7). A binary search, so every index takes exactly three
+// comparisons. A spend is charged for the longest path any lookup in it
+// takes, so a chain of up to seven comparisons would make every lookup
+// cost as much as the deepest one.
+fn select_square8(idx: u8, v0: Square, v1: Square, v2: Square, v3: Square, v4: Square, v5: Square, v6: Square, v7: Square) -> Square {
+    match jet::lt_8(idx, 4) {
+        true => match jet::lt_8(idx, 2) {
+            true => match jet::lt_8(idx, 1) {
+                true => v0,
+                false => v1,
+            },
+            false => match jet::lt_8(idx, 3) {
+                true => v2,
+                false => v3,
+            },
+        },
+        false => match jet::lt_8(idx, 6) {
+            true => match jet::lt_8(idx, 5) {
+                true => v4,
+                false => v5,
+            },
+            false => match jet::lt_8(idx, 7) {
+                true => v6,
+                false => v7,
+            },
+        },
+    }
+}
+
+// Select one of 8 Ranks by an 8-bit index, the same way as select_square8.
+fn select_rank8(idx: u8, v0: Rank, v1: Rank, v2: Rank, v3: Rank, v4: Rank, v5: Rank, v6: Rank, v7: Rank) -> Rank {
+    match jet::lt_8(idx, 4) {
+        true => match jet::lt_8(idx, 2) {
+            true => match jet::lt_8(idx, 1) {
+                true => v0,
+                false => v1,
+            },
+            false => match jet::lt_8(idx, 3) {
+                true => v2,
+                false => v3,
+            },
+        },
+        false => match jet::lt_8(idx, 6) {
+            true => match jet::lt_8(idx, 5) {
+                true => v4,
+                false => v5,
+            },
+            false => match jet::lt_8(idx, 7) {
+                true => v6,
+                false => v7,
+            },
+        },
+    }
+}
+
+fn get_rank(board: Board, r: u8) -> Rank {
+    let [r0, r1, r2, r3, r4, r5, r6, r7]: Board = board;
+    select_rank8(r, r0, r1, r2, r3, r4, r5, r6, r7)
+}
+
+fn get_square_in_rank(rank: Rank, f: u8) -> Square {
+    let [s0, s1, s2, s3, s4, s5, s6, s7]: Rank = rank;
+    select_square8(f, s0, s1, s2, s3, s4, s5, s6, s7)
+}
+
+fn get_square(board: Board, at: Coord) -> Square {
+    let (r, f): Coord = at;
+    get_square_in_rank(get_rank(board, r), f)
+}
+
+// Replace element `f` of an 8-element Square array with `val`.
+fn set_square_in_rank(rank: Rank, f: u8, val: Square) -> Rank {
+    let [s0, s1, s2, s3, s4, s5, s6, s7]: Rank = rank;
+    let n0: Square = match idx_eq(f, 0) { true => val, false => s0, };
+    let n1: Square = match idx_eq(f, 1) { true => val, false => s1, };
+    let n2: Square = match idx_eq(f, 2) { true => val, false => s2, };
+    let n3: Square = match idx_eq(f, 3) { true => val, false => s3, };
+    let n4: Square = match idx_eq(f, 4) { true => val, false => s4, };
+    let n5: Square = match idx_eq(f, 5) { true => val, false => s5, };
+    let n6: Square = match idx_eq(f, 6) { true => val, false => s6, };
+    let n7: Square = match idx_eq(f, 7) { true => val, false => s7, };
+    [n0, n1, n2, n3, n4, n5, n6, n7]
+}
+
+fn set_rank(board: Board, r: u8, val: Rank) -> Board {
+    let [r0, r1, r2, r3, r4, r5, r6, r7]: Board = board;
+    let n0: Rank = match idx_eq(r, 0) { true => val, false => r0, };
+    let n1: Rank = match idx_eq(r, 1) { true => val, false => r1, };
+    let n2: Rank = match idx_eq(r, 2) { true => val, false => r2, };
+    let n3: Rank = match idx_eq(r, 3) { true => val, false => r3, };
+    let n4: Rank = match idx_eq(r, 4) { true => val, false => r4, };
+    let n5: Rank = match idx_eq(r, 5) { true => val, false => r5, };
+    let n6: Rank = match idx_eq(r, 6) { true => val, false => r6, };
+    let n7: Rank = match idx_eq(r, 7) { true => val, false => r7, };
+    [n0, n1, n2, n3, n4, n5, n6, n7]
+}
+
+fn set_square(board: Board, at: Coord, val: Square) -> Board {
+    let (r, f): Coord = at;
+    let old_rank: Rank = get_rank(board, r);
+    let new_rank: Rank = set_square_in_rank(old_rank, f, val);
+    set_rank(board, r, new_rank)
+}
+
+fn white_piece(piece_type: PieceType) -> Square {
+    Some((Color::White, piece_type))
+}
+
+fn black_piece(piece_type: PieceType) -> Square {
+    Some((Color::Black, piece_type))
+}
+
+fn starting_board() -> Board {
+    let back_rank_white: Rank = [
+        white_piece(PieceType::Rook), white_piece(PieceType::Knight), white_piece(PieceType::Bishop), white_piece(PieceType::Queen),
+        white_piece(PieceType::King), white_piece(PieceType::Bishop), white_piece(PieceType::Knight), white_piece(PieceType::Rook),
+    ];
+    let pawns_white: Rank = [
+        white_piece(PieceType::Pawn), white_piece(PieceType::Pawn), white_piece(PieceType::Pawn), white_piece(PieceType::Pawn),
+        white_piece(PieceType::Pawn), white_piece(PieceType::Pawn), white_piece(PieceType::Pawn), white_piece(PieceType::Pawn),
+    ];
+    let empty: Rank = [None, None, None, None, None, None, None, None];
+    let pawns_black: Rank = [
+        black_piece(PieceType::Pawn), black_piece(PieceType::Pawn), black_piece(PieceType::Pawn), black_piece(PieceType::Pawn),
+        black_piece(PieceType::Pawn), black_piece(PieceType::Pawn), black_piece(PieceType::Pawn), black_piece(PieceType::Pawn),
+    ];
+    let back_rank_black: Rank = [
+        black_piece(PieceType::Rook), black_piece(PieceType::Knight), black_piece(PieceType::Bishop), black_piece(PieceType::Queen),
+        black_piece(PieceType::King), black_piece(PieceType::Bishop), black_piece(PieceType::Knight), black_piece(PieceType::Rook),
+    ];
+    [back_rank_white, pawns_white, empty, empty, empty, empty, pawns_black, back_rank_black]
+}
+
+// ---------------------------------------------------------------------------
+// Predicates on `Color` and `PieceType`.
+// ---------------------------------------------------------------------------
+
+fn is_white(color: Color) -> bool {
+    match color {
+        Color::White => true,
+        Color::Black => false,
+    }
+}
+
+fn is_king(piece_type: PieceType) -> bool {
+    match piece_type {
+        PieceType::King => true,
+        PieceType::Pawn => false,
+        PieceType::Knight => false,
+        PieceType::Bishop => false,
+        PieceType::Rook => false,
+        PieceType::Queen => false,
+    }
+}
+
+fn is_pawn(piece_type: PieceType) -> bool {
+    match piece_type {
+        PieceType::Pawn => true,
+        PieceType::Knight => false,
+        PieceType::Bishop => false,
+        PieceType::Rook => false,
+        PieceType::Queen => false,
+        PieceType::King => false,
+    }
+}
+
+fn is_empty(square: Square) -> bool {
+    is_none::<Piece>(square)
+}
+
+// ---------------------------------------------------------------------------
+// Boolean helpers. SimplicityHL has no &&, ||, or ! operators -- and no
+// default/wildcard match arm either, so a general
+// "are these two PieceTypes equal" check would need 6x6 = 36 explicit arms
+// if written directly. `piece_type_ordinal` sidesteps that: map each
+// variant to a small number once (6 arms), then compare numbers with a
+// jet, the same trick used throughout for comparing anything narrower than
+// 8 bits. `Color` only has 2 variants, so its equality check is cheap
+// enough to write directly without the ordinal indirection.
+// ---------------------------------------------------------------------------
+
+fn not(bit: bool) -> bool {
+    <u1>::into(jet::complement_1(<bool>::into(bit)))
+}
+
+fn and(a: bool, b: bool) -> bool {
+    match a {
+        true => b,
+        false => false,
+    }
+}
+
+fn or(a: bool, b: bool) -> bool {
+    match a {
+        true => true,
+        false => b,
+    }
+}
+
+fn colors_equal(a: Color, b: Color) -> bool {
+    match a {
+        Color::White => match b {
+            Color::White => true,
+            Color::Black => false,
+        },
+        Color::Black => match b {
+            Color::White => false,
+            Color::Black => true,
+        },
+    }
+}
+
+fn piece_type_ordinal(piece_type: PieceType) -> u8 {
+    match piece_type {
+        PieceType::Pawn => 0,
+        PieceType::Knight => 1,
+        PieceType::Bishop => 2,
+        PieceType::Rook => 3,
+        PieceType::Queen => 4,
+        PieceType::King => 5,
+    }
+}
+
+fn piece_types_equal(a: PieceType, b: PieceType) -> bool {
+    jet::eq_8(piece_type_ordinal(a), piece_type_ordinal(b))
+}
+
+// True if both cells are occupied by pieces of the same color.
+// (Vacuously false if either square is empty.)
+fn same_color(a: Square, b: Square) -> bool {
+    match a {
+        None => false,
+        Some((ca, _): Piece) => match b {
+            None => false,
+            Some((cb, _): Piece) => colors_equal(ca, cb),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Move geometry (pure function of coordinates, no board state). Each
+// function takes `Coord` pairs and destructures them immediately into
+// fr/ff/tr/tf (from-rank, from-file, to-rank, to-file).
+// ---------------------------------------------------------------------------
+
+fn abs_diff_8(a: u8, b: u8) -> u8 {
+    let (borrow, diff): (bool, u8) = jet::subtract_8(a, b);
+    match borrow {
+        false => diff,
+        true => {
+            let (_, diff2): (bool, u8) = jet::subtract_8(b, a);
+            diff2
+        },
+    }
+}
+
+fn is_knight_move(from: Coord, to: Coord) -> bool {
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+    let dr: u8 = abs_diff_8(fr, tr);
+    let df: u8 = abs_diff_8(ff, tf);
+    let case1: bool = and(jet::eq_8(dr, 1), jet::eq_8(df, 2));
+    let case2: bool = and(jet::eq_8(dr, 2), jet::eq_8(df, 1));
+    or(case1, case2)
+}
+
+// One step in any of the 8 directions, as a king moves.
+fn is_king_step(from: Coord, to: Coord) -> bool {
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+    let dr: u8 = abs_diff_8(fr, tr);
+    let df: u8 = abs_diff_8(ff, tf);
+    let close: bool = and(jet::le_8(dr, 1), jet::le_8(df, 1));
+    let not_same_square: bool = not(and(jet::eq_8(dr, 0), jet::eq_8(df, 0)));
+    and(close, not_same_square)
+}
+
+fn is_straight_line(from: Coord, to: Coord) -> bool {
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+    let same_rank: bool = jet::eq_8(fr, tr);
+    let same_file: bool = jet::eq_8(ff, tf);
+    let same_square: bool = and(same_rank, same_file);
+    and(or(same_rank, same_file), not(same_square))
+}
+
+fn is_diagonal(from: Coord, to: Coord) -> bool {
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+    let dr: u8 = abs_diff_8(fr, tr);
+    let df: u8 = abs_diff_8(ff, tf);
+    and(jet::eq_8(dr, df), not(jet::eq_8(dr, 0)))
+}
+
+// ---------------------------------------------------------------------------
+// Sliding pieces: rook, bishop, queen. SimplicityHL has no unbounded loops
+// or recursion, so a ray is walked as a fixed sequence of 6 steps, the most
+// squares that can lie strictly between two squares on one line.
+// `path_clear` only checks the squares STRICTLY BETWEEN `from` and `to` --
+// the destination square's own occupancy (empty vs. capture vs.
+// blocked-by-own-piece) is checked separately.
+// ---------------------------------------------------------------------------
+
+// Single-axis stepping helper, reused separately for the rank and file
+// components of a walk -- see the `Coord` comment above for why this stays
+// a bare u8 function rather than taking/returning a `Coord`.
+fn step_towards(cur: u8, target: u8) -> u8 {
+    match jet::lt_8(cur, target) {
+        true => {
+            let (_, next): (bool, u8) = jet::increment_8(cur);
+            next
+        },
+        false => match jet::eq_8(cur, target) {
+            true => cur,
+            false => {
+                let (_, prev): (bool, u8) = jet::decrement_8(cur);
+                prev
+            },
+        },
+    }
+}
+
+fn path_clear(board: Board, from: Coord, to: Coord) -> bool {
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+
+    let r1: u8 = step_towards(fr, tr);
+    let f1: u8 = step_towards(ff, tf);
+    let reached1: bool = and(jet::eq_8(r1, tr), jet::eq_8(f1, tf));
+    let ok1: bool = or(reached1, is_empty(get_square(board, (r1, f1))));
+
+    let r2: u8 = step_towards(r1, tr);
+    let f2: u8 = step_towards(f1, tf);
+    let reached2: bool = and(jet::eq_8(r2, tr), jet::eq_8(f2, tf));
+    let ok2: bool = or(reached2, is_empty(get_square(board, (r2, f2))));
+
+    let r3: u8 = step_towards(r2, tr);
+    let f3: u8 = step_towards(f2, tf);
+    let reached3: bool = and(jet::eq_8(r3, tr), jet::eq_8(f3, tf));
+    let ok3: bool = or(reached3, is_empty(get_square(board, (r3, f3))));
+
+    let r4: u8 = step_towards(r3, tr);
+    let f4: u8 = step_towards(f3, tf);
+    let reached4: bool = and(jet::eq_8(r4, tr), jet::eq_8(f4, tf));
+    let ok4: bool = or(reached4, is_empty(get_square(board, (r4, f4))));
+
+    let r5: u8 = step_towards(r4, tr);
+    let f5: u8 = step_towards(f4, tf);
+    let reached5: bool = and(jet::eq_8(r5, tr), jet::eq_8(f5, tf));
+    let ok5: bool = or(reached5, is_empty(get_square(board, (r5, f5))));
+
+    let r6: u8 = step_towards(r5, tr);
+    let f6: u8 = step_towards(f5, tf);
+    let reached6: bool = and(jet::eq_8(r6, tr), jet::eq_8(f6, tf));
+    let ok6: bool = or(reached6, is_empty(get_square(board, (r6, f6))));
+
+    and(ok1, and(ok2, and(ok3, and(ok4, and(ok5, ok6)))))
+}
+
+fn rook_can_reach(board: Board, from: Coord, to: Coord) -> bool {
+    and(is_straight_line(from, to), path_clear(board, from, to))
+}
+
+fn bishop_can_reach(board: Board, from: Coord, to: Coord) -> bool {
+    and(is_diagonal(from, to), path_clear(board, from, to))
+}
+
+fn queen_can_reach(board: Board, from: Coord, to: Coord) -> bool {
+    and(or(is_straight_line(from, to), is_diagonal(from, to)), path_clear(board, from, to))
+}
+
+// ---------------------------------------------------------------------------
+// Pawns. Geometry-plus-occupancy in one function, since pawns are the one
+// piece whose legal shape depends on what's on the destination square: a
+// straight push requires it EMPTY, a diagonal step requires it OCCUPIED
+// (a capture) -- the opposite of every other piece. En passant and
+// promotion need game state beyond the board itself and belong in the
+// top-level move validator, not here.
+// ---------------------------------------------------------------------------
+
+fn pawn_can_reach(board: Board, is_white_pawn: bool, from: Coord, to: Coord) -> bool {
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+
+    let forward: u8 = match is_white_pawn {
+        true => {
+            let (_, n): (bool, u8) = jet::increment_8(fr);
+            n
+        },
+        false => {
+            let (_, n): (bool, u8) = jet::decrement_8(fr);
+            n
+        },
+    };
+    let start_rank: u8 = match is_white_pawn {
+        true => 1,
+        false => 6,
+    };
+    let double_forward: u8 = match is_white_pawn {
+        true => {
+            let (_, n): (bool, u8) = jet::increment_8(forward);
+            n
+        },
+        false => {
+            let (_, n): (bool, u8) = jet::decrement_8(forward);
+            n
+        },
+    };
+
+    let same_file: bool = jet::eq_8(tf, ff);
+    let lands_one_forward: bool = jet::eq_8(tr, forward);
+    let lands_two_forward: bool = jet::eq_8(tr, double_forward);
+
+    let single_push: bool = and(lands_one_forward, and(same_file, is_empty(get_square(board, (tr, tf)))));
+
+    let double_push: bool = and(
+        jet::eq_8(fr, start_rank),
+        and(lands_two_forward, and(same_file, and(
+            is_empty(get_square(board, (forward, ff))),
+            is_empty(get_square(board, (tr, tf))),
+        ))),
+    );
+
+    let diagonal_capture: bool = and(
+        lands_one_forward,
+        and(jet::eq_8(abs_diff_8(tf, ff), 1), not(is_empty(get_square(board, (tr, tf))))),
+    );
+
+    or(single_push, or(double_push, diagonal_capture))
+}
+
+// ---------------------------------------------------------------------------
+// Square attacks -- look OUTWARD from the target square in each attacker's
+// own movement pattern, the way a person actually checks "is my king safe
+// here": look at the 8 knight-move squares, the 8 adjacent squares, the 2
+// diagonal-forward squares, and the 8 rook/bishop/queen rays (stopping each
+// ray at the first piece in the way). That's a fixed, small amount of work
+// per square kind, in contrast to scanning all 64 squares and asking each one
+// "do you attack the target" -- which would need a 64-iteration `for_while`,
+// and, since `for_while`'s per-iteration cost is bounded by its WORST case
+// regardless of what the witness-supplied board actually contains, would pay
+// for the most expensive possible square (a same-color sliding piece
+// needing a full path-clear check) 64 times over in the compiled program's
+// static cost bound. Looking outward instead means the worst case per
+// direction is only ever "walk to the edge of the board or hit the first
+// piece," which is both a smaller bound AND arguably a more natural way to
+// describe "is this square attacked" than "check everything, everywhere."
+//
+// A pawn's ATTACK pattern is not the same as its MOVE pattern: a pawn
+// attacks the two squares diagonally in front of it regardless of whether
+// anything is there (that's what makes a king unsafe to step next to it),
+// whereas `pawn_can_reach` only allows a diagonal move when it's an actual
+// capture. Hence a separate `pawn_attacks`, pure geometry, no occupancy
+// check at all -- also used directly by `is_en_passant_capture`.
+// ---------------------------------------------------------------------------
+
+fn pawn_attacks(from: Coord, to: Coord, is_white_pawn: bool) -> bool {
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+    let forward: u8 = match is_white_pawn {
+        true => {
+            let (_, n): (bool, u8) = jet::increment_8(fr);
+            n
+        },
+        false => {
+            let (_, n): (bool, u8) = jet::decrement_8(fr);
+            n
+        },
+    };
+    and(jet::eq_8(tr, forward), jet::eq_8(abs_diff_8(tf, ff), 1))
+}
+
+// Moves one axis value by `magnitude` in the direction given by `dir`
+// (`None` = stay put, `Some(true)` = increase, `Some(false)` = decrease),
+// returning `None` if that step would leave the 0..=7 board range. This is
+// the one piece of arithmetic every "look outward" helper below is built
+// from -- a coordinate that's off the board is simply not a candidate
+// attacker square, the same way `is_valid_coord` treats it at the witness
+// boundary.
+fn offset_axis(value: u8, dir: Option<bool>, magnitude: u8) -> Option<u8> {
+    match dir {
+        None => Some(value),
+        Some(increase: bool) => match increase {
+            true => {
+                let (overflow, next): (bool, u8) = jet::add_8(value, magnitude);
+                match and(not(overflow), jet::lt_8(next, 8)) {
+                    true => Some(next),
+                    false => None,
+                }
+            },
+            false => match jet::le_8(magnitude, value) {
+                true => {
+                    let (_, prev): (bool, u8) = jet::subtract_8(value, magnitude);
+                    Some(prev)
+                },
+                false => None,
+            },
+        },
+    }
+}
+
+fn coord_offset(at: Coord, rank_dir: Option<bool>, rank_mag: u8, file_dir: Option<bool>, file_mag: u8) -> Option<Coord> {
+    let (r, f): Coord = at;
+    match offset_axis(r, rank_dir, rank_mag) {
+        None => None,
+        Some(rr: u8) => match offset_axis(f, file_dir, file_mag) {
+            None => None,
+            Some(ff: u8) => Some((rr, ff)),
+        },
+    }
+}
+
+// ---- knight ----
+
+fn is_matching_knight_at(board: Board, candidate: Option<Coord>, by_white: bool) -> bool {
+    match candidate {
+        None => false,
+        Some(c: Coord) => match get_square(board, c) {
+            None => false,
+            Some((color, piece_type): Piece) => {
+                let right_color: bool = match by_white { true => is_white(color), false => not(is_white(color)), };
+                and(right_color, piece_types_equal(piece_type, PieceType::Knight))
+            },
+        },
+    }
+}
+
+// The 8 squares a knight could attack `target` from: every combination of
+// a 1-step move on one axis and a 2-step move on the other.
+fn knight_attacks_target(board: Board, target: Coord, by_white: bool) -> bool {
+    let c1: bool = is_matching_knight_at(board, coord_offset(target, Some(true), 1, Some(true), 2), by_white);
+    let c2: bool = is_matching_knight_at(board, coord_offset(target, Some(true), 1, Some(false), 2), by_white);
+    let c3: bool = is_matching_knight_at(board, coord_offset(target, Some(false), 1, Some(true), 2), by_white);
+    let c4: bool = is_matching_knight_at(board, coord_offset(target, Some(false), 1, Some(false), 2), by_white);
+    let c5: bool = is_matching_knight_at(board, coord_offset(target, Some(true), 2, Some(true), 1), by_white);
+    let c6: bool = is_matching_knight_at(board, coord_offset(target, Some(true), 2, Some(false), 1), by_white);
+    let c7: bool = is_matching_knight_at(board, coord_offset(target, Some(false), 2, Some(true), 1), by_white);
+    let c8: bool = is_matching_knight_at(board, coord_offset(target, Some(false), 2, Some(false), 1), by_white);
+    or(c1, or(c2, or(c3, or(c4, or(c5, or(c6, or(c7, c8)))))))
+}
+
+// ---- king ----
+
+fn is_matching_king_at(board: Board, candidate: Option<Coord>, by_white: bool) -> bool {
+    match candidate {
+        None => false,
+        Some(c: Coord) => match get_square(board, c) {
+            None => false,
+            Some((color, piece_type): Piece) => {
+                let right_color: bool = match by_white { true => is_white(color), false => not(is_white(color)), };
+                and(right_color, is_king(piece_type))
+            },
+        },
+    }
+}
+
+// The 8 squares adjacent to `target`.
+fn king_attacks_target(board: Board, target: Coord, by_white: bool) -> bool {
+    let n: bool = is_matching_king_at(board, coord_offset(target, Some(true), 1, None, 1), by_white);
+    let s: bool = is_matching_king_at(board, coord_offset(target, Some(false), 1, None, 1), by_white);
+    let e: bool = is_matching_king_at(board, coord_offset(target, None, 1, Some(true), 1), by_white);
+    let w: bool = is_matching_king_at(board, coord_offset(target, None, 1, Some(false), 1), by_white);
+    let ne: bool = is_matching_king_at(board, coord_offset(target, Some(true), 1, Some(true), 1), by_white);
+    let nw: bool = is_matching_king_at(board, coord_offset(target, Some(true), 1, Some(false), 1), by_white);
+    let se: bool = is_matching_king_at(board, coord_offset(target, Some(false), 1, Some(true), 1), by_white);
+    let sw: bool = is_matching_king_at(board, coord_offset(target, Some(false), 1, Some(false), 1), by_white);
+    or(n, or(s, or(e, or(w, or(ne, or(nw, or(se, sw)))))))
+}
+
+// ---- pawn ----
+
+fn is_matching_pawn_at(board: Board, candidate: Option<Coord>, by_white: bool) -> bool {
+    match candidate {
+        None => false,
+        Some(c: Coord) => match get_square(board, c) {
+            None => false,
+            Some((color, piece_type): Piece) => {
+                let right_color: bool = match by_white { true => is_white(color), false => not(is_white(color)), };
+                and(right_color, is_pawn(piece_type))
+            },
+        },
+    }
+}
+
+// The 2 squares diagonally behind `target`, relative to the attacking
+// pawn's own forward direction -- a white pawn that attacks `target` is
+// sitting one rank BELOW it (white moves toward increasing rank), and
+// symmetrically for black.
+fn pawn_attacks_target(board: Board, target: Coord, by_white: bool) -> bool {
+    let behind: Option<bool> = match by_white {
+        true => Some(false),
+        false => Some(true),
+    };
+    let c1: bool = is_matching_pawn_at(board, coord_offset(target, behind, 1, Some(false), 1), by_white);
+    let c2: bool = is_matching_pawn_at(board, coord_offset(target, behind, 1, Some(true), 1), by_white);
+    or(c1, c2)
+}
+
+// ---- sliding pieces (rook, bishop, queen) ----
+
+// One step further along a ray from `cur` (or termination if `cur` is
+// already `None`, i.e. the ray has already run off the board or already
+// found its answer). Returns the occupant just landed on (`Some` only when
+// that square is occupied -- that's the ray's answer, whatever piece it
+// turns out to be) and the position to continue from on the NEXT step
+// (`None` once the ray should stop, whether from running off the board or
+// from having already found an occupant).
+fn ray_step(board: Board, cur: Option<Coord>, rank_dir: Option<bool>, file_dir: Option<bool>) -> (Square, Option<Coord>) {
+    match cur {
+        None => (None, None),
+        Some(c: Coord) => match coord_offset(c, rank_dir, 1, file_dir, 1) {
+            None => (None, None),
+            Some(next: Coord) => match get_square(board, next) {
+                None => (None, Some(next)),
+                Some(p: Piece) => (Some(p), None),
+            },
+        },
+    }
+}
+
+// The first occupied square found walking outward from `target` in one
+// fixed direction, up to the longest possible ray on an 8x8 board (7
+// steps). `None` if the ray reaches the edge of the board with nothing on
+// it. This says nothing yet about whether that occupant is actually an
+// attacker of the relevant type -- see `is_sliding_attacker_in_direction`.
+fn scan_ray(board: Board, target: Coord, rank_dir: Option<bool>, file_dir: Option<bool>) -> Square {
+    let (f0, n0): (Square, Option<Coord>) = ray_step(board, Some(target), rank_dir, file_dir);
+    let (f1, n1): (Square, Option<Coord>) = ray_step(board, n0, rank_dir, file_dir);
+    let (f2, n2): (Square, Option<Coord>) = ray_step(board, n1, rank_dir, file_dir);
+    let (f3, n3): (Square, Option<Coord>) = ray_step(board, n2, rank_dir, file_dir);
+    let (f4, n4): (Square, Option<Coord>) = ray_step(board, n3, rank_dir, file_dir);
+    let (f5, n5): (Square, Option<Coord>) = ray_step(board, n4, rank_dir, file_dir);
+    let (f6, _): (Square, Option<Coord>) = ray_step(board, n5, rank_dir, file_dir);
+    match f0 {
+        Some(_: Piece) => f0,
+        None => match f1 {
+            Some(_: Piece) => f1,
+            None => match f2 {
+                Some(_: Piece) => f2,
+                None => match f3 {
+                    Some(_: Piece) => f3,
+                    None => match f4 {
+                        Some(_: Piece) => f4,
+                        None => match f5 {
+                            Some(_: Piece) => f5,
+                            None => f6,
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Whether the first piece found along a ray is an enemy piece whose
+// movement pattern actually covers that ray's direction (rook/queen for a
+// straight ray, bishop/queen for a diagonal one).
+fn is_sliding_attacker_in_direction(occupant: Square, by_white: bool, is_straight: bool) -> bool {
+    match occupant {
+        None => false,
+        Some((color, piece_type): Piece) => {
+            let right_color: bool = match by_white { true => is_white(color), false => not(is_white(color)), };
+            let right_type: bool = match is_straight {
+                true => or(piece_types_equal(piece_type, PieceType::Rook), piece_types_equal(piece_type, PieceType::Queen)),
+                false => or(piece_types_equal(piece_type, PieceType::Bishop), piece_types_equal(piece_type, PieceType::Queen)),
+            };
+            and(right_color, right_type)
+        },
+    }
+}
+
+fn sliding_piece_attacks_target(board: Board, target: Coord, by_white: bool) -> bool {
+    let north: Square = scan_ray(board, target, Some(true), None);
+    let south: Square = scan_ray(board, target, Some(false), None);
+    let east: Square = scan_ray(board, target, None, Some(true));
+    let west: Square = scan_ray(board, target, None, Some(false));
+    let ne: Square = scan_ray(board, target, Some(true), Some(true));
+    let nw: Square = scan_ray(board, target, Some(true), Some(false));
+    let se: Square = scan_ray(board, target, Some(false), Some(true));
+    let sw: Square = scan_ray(board, target, Some(false), Some(false));
+
+    let straight_hit: bool = or(
+        is_sliding_attacker_in_direction(north, by_white, true),
+        or(
+            is_sliding_attacker_in_direction(south, by_white, true),
+            or(
+                is_sliding_attacker_in_direction(east, by_white, true),
+                is_sliding_attacker_in_direction(west, by_white, true),
+            ),
+        ),
+    );
+    let diagonal_hit: bool = or(
+        is_sliding_attacker_in_direction(ne, by_white, false),
+        or(
+            is_sliding_attacker_in_direction(nw, by_white, false),
+            or(
+                is_sliding_attacker_in_direction(se, by_white, false),
+                is_sliding_attacker_in_direction(sw, by_white, false),
+            ),
+        ),
+    );
+    or(straight_hit, diagonal_hit)
+}
+
+fn is_square_attacked(board: Board, target: Coord, by_white: bool) -> bool {
+    or(
+        knight_attacks_target(board, target, by_white),
+        or(
+            king_attacks_target(board, target, by_white),
+            or(pawn_attacks_target(board, target, by_white), sliding_piece_attacks_target(board, target, by_white)),
+        ),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The "no self-check" rule: a move is illegal if it leaves the mover's own
+// king attacked, regardless of whether the move is otherwise geometrically
+// legal (this is what makes pins work, and what stops a king from stepping
+// next to an enemy king or walking into a rook's line of fire).
+//
+// `find_king` is a bounded scan of the 64 squares that stops at the first
+// match. Scanning is preferred to tracking the king's position separately
+// in the board type, because a redundant, separately-maintained field would
+// be an extra invariant to keep in sync on every move.
+// ---------------------------------------------------------------------------
+
+fn king_at_index(acc: (), ctx: (Board, bool), idx: u8) -> Either<Option<Coord>, ()> {
+    let (board, is_white_king): (Board, bool) = ctx;
+    let r: u8 = jet::divide_8(idx, 8);
+    let f: u8 = jet::modulo_8(idx, 8);
+    let at: Coord = (r, f);
+
+    let found: bool = match get_square(board, at) {
+        None => false,
+        Some((color, piece_type): Piece) => {
+            let right_color: bool = match is_white_king {
+                true => is_white(color),
+                false => not(is_white(color)),
+            };
+            and(right_color, is_king(piece_type))
+        },
+    };
+
+    let is_last_square: bool = jet::eq_8(idx, 63);
+    match or(found, is_last_square) {
+        true => Left(match found {
+            true => Some(at),
+            false => None,
+        }),
+        false => Right(()),
+    }
+}
+
+// `None` means no king of that color is on the board -- shouldn't happen in
+// any board reachable by legal play (a king is never actually captured;
+// the game ends via checkmate first), but the return type is honest about
+// it rather than silently assuming the invariant.
+fn find_king(board: Board, is_white_king: bool) -> Option<Coord> {
+    match for_while::<king_at_index>((), (board, is_white_king)) {
+        Left(result: Option<Coord>) => result,
+        Right(_: ()) => None,
+    }
+}
+
+fn is_in_check(board: Board, is_white_king: bool) -> bool {
+    let king_square: Coord = unwrap(find_king(board, is_white_king));
+    is_square_attacked(board, king_square, not(is_white_king))
+}
+
+// Hypothetically relocate whatever is on `from` to `to`, clearing `from`.
+// Deliberately just that: no legality checking, no special-move handling
+// (castling/en passant/promotion) -- this exists purely to let
+// `leaves_own_king_in_check` ask "what would the board look like if this
+// happened," for an ordinary move. Castling, en passant and promotion have
+// their own apply functions.
+fn apply_simple_move(board: Board, from: Coord, to: Coord) -> Board {
+    let moving_piece: Square = get_square(board, from);
+    let board: Board = set_square(board, from, None);
+    set_square(board, to, moving_piece)
+}
+
+fn leaves_own_king_in_check(board: Board, is_white_mover: bool, from: Coord, to: Coord) -> bool {
+    let new_board: Board = apply_simple_move(board, from, to);
+    is_in_check(new_board, is_white_mover)
+}
+
+// ---------------------------------------------------------------------------
+// Promotion. A witness `Move` is
+// `(Coord, Coord, Option<PieceType>)` -- the promotion piece is the one
+// thing about a move that geometry can never infer (a pawn reaching the
+// back rank IS inferable; which piece the player wants is a genuine free
+// choice with no geometric trace). So there's no separate "is this a
+// promotion" tag to validate -- just a consistency rule checked in both
+// directions: a promotion-rank pawn move must carry `Some` of a valid
+// piece, and a non-promotion move must carry `None`. An illegal choice
+// (e.g. "promote to King") is allowed to be *expressed* by the witness and
+// simply rejected here, rather than made unrepresentable by a narrower
+// type -- "reject the illegal attempt" is the normal SimplicityHL idiom,
+// used everywhere else in this contract too.
+// ---------------------------------------------------------------------------
+
+fn is_promotion_rank(rank: u8, is_white_pawn: bool) -> bool {
+    match is_white_pawn {
+        true => jet::eq_8(rank, 7),
+        false => jet::eq_8(rank, 0),
+    }
+}
+
+fn is_promotion_move(is_white_pawn: bool, to: Coord) -> bool {
+    let (tr, _): Coord = to;
+    is_promotion_rank(tr, is_white_pawn)
+}
+
+fn is_valid_promotion_piece(piece_type: PieceType) -> bool {
+    match piece_type {
+        PieceType::Knight => true,
+        PieceType::Bishop => true,
+        PieceType::Rook => true,
+        PieceType::Queen => true,
+        PieceType::Pawn => false,
+        PieceType::King => false,
+    }
+}
+
+fn pawn_move_promotion_consistent(is_white_pawn: bool, to: Coord, promotion: Option<PieceType>) -> bool {
+    let must_promote: bool = is_promotion_move(is_white_pawn, to);
+    match promotion {
+        None => not(must_promote),
+        Some(piece_type: PieceType) => and(must_promote, is_valid_promotion_piece(piece_type)),
+    }
+}
+
+// Applies a (validated) promotion: clears `from`, and places a piece of the
+// chosen type -- not a pawn -- on `to`.
+fn apply_promotion(board: Board, from: Coord, to: Coord, is_white_mover: bool, promotion: PieceType) -> Board {
+    let board: Board = set_square(board, from, None);
+    let new_piece: Square = match is_white_mover {
+        true => white_piece(promotion),
+        false => black_piece(promotion),
+    };
+    set_square(board, to, new_piece)
+}
+
+fn coords_equal(a: Coord, b: Coord) -> bool {
+    let (ar, af): Coord = a;
+    let (br, bf): Coord = b;
+    and(jet::eq_8(ar, br), jet::eq_8(af, bf))
+}
+
+// `Coord` is (u8, u8), so it can represent 65536 pairs, of which only the
+// 64 with both components in 0..=7 are real squares. That's not just an
+// unused range: `get_square`/`set_square` behave DANGEROUSLY, not merely
+// incorrectly, on the rest of it, and in two DIFFERENT dangerous ways --
+// * `get_square` (via `select_square8`/`select_rank8`) explicitly checks
+//   indices 0..=6 and falls through to index 7 for anything else, so an
+//   out-of-range READ silently ALIASES to a real square.
+// * `set_square` (via `set_square_in_rank`/`set_rank`) checks each of the
+//   8 slots independently, so an out-of-range index matches NONE of them
+//   and the WRITE is silently DROPPED: applying
+//   a "move" to an out-of-range destination doesn't relocate the piece to
+//   the aliased square, it makes the piece vanish from the board
+//   entirely, because the clear-the-source-square write succeeds (a real
+//   coordinate) while the place-at-destination write is a no-op (an
+//   invalid one).
+//
+// Geometry checks (`is_diagonal`, `is_knight_move`, etc.) operate on raw
+// `u8` arithmetic and have NO knowledge of either behavior -- an
+// out-of-range destination can satisfy a geometric predicate (e.g. (0,0)
+// to (15,15) passes `is_diagonal`, since 15-0 == 15-0) while being
+// nowhere near a real square, so geometry alone cannot be trusted to
+// reject bad coordinates.
+//
+// Conclusion: every `Coord` that could ever originate from a witness
+// (i.e. from an untrusted player, not from this program's own literals or
+// board scans, which only ever produce values in range by construction)
+// MUST be validated with this function before being passed to ANYTHING
+// else -- once, at the boundary where a proposed move first enters
+// validation, not scattered defensively through every helper.
+fn is_valid_coord(c: Coord) -> bool {
+    let (r, f): Coord = c;
+    and(jet::lt_8(r, 8), jet::lt_8(f, 8))
+}
+
+// ---------------------------------------------------------------------------
+// En passant. Fully determined by (state, from, to) -- no
+// separate witness tag needed. The one piece of state that matters,
+// `en_passant_target`, is already part of `GameState`.
+// ---------------------------------------------------------------------------
+
+// The square a two-square pawn push skips over -- e.g. e2-e4 skips e3.
+// This is the square that becomes `en_passant_target` for the next move.
+fn double_push_skipped_square(from: Coord, is_white_pawn: bool) -> Coord {
+    let (fr, ff): Coord = from;
+    let mid: u8 = match is_white_pawn {
+        true => {
+            let (_, n): (bool, u8) = jet::increment_8(fr);
+            n
+        },
+        false => {
+            let (_, n): (bool, u8) = jet::decrement_8(fr);
+            n
+        },
+    };
+    (mid, ff)
+}
+
+// What the NEXT state's `en_passant_target` should be, given the move just
+// made. `moving_piece_type` is the type of whatever was on `from` BEFORE
+// the move (the board itself no longer has enough information after the
+// piece has moved, so the caller supplies it from a lookup on the prior
+// board).
+fn next_en_passant_target(is_white_mover: bool, moving_piece_type: PieceType, from: Coord, to: Coord) -> Option<Coord> {
+    let (fr, _): Coord = from;
+    let (tr, _): Coord = to;
+    let is_double_push: bool = and(is_pawn(moving_piece_type), jet::eq_8(abs_diff_8(fr, tr), 2));
+    match is_double_push {
+        true => Some(double_push_skipped_square(from, is_white_mover)),
+        false => None,
+    }
+}
+
+fn is_en_passant_capture(board: Board, is_white_mover: bool, en_passant_target: Option<Coord>, from: Coord, to: Coord) -> bool {
+    let is_pawn_moving: bool = match get_square(board, from) {
+        None => false,
+        Some((color, piece_type): Piece) => {
+            let right_color: bool = match is_white_mover {
+                true => is_white(color),
+                false => not(is_white(color)),
+            };
+            and(right_color, is_pawn(piece_type))
+        },
+    };
+    let matches_target: bool = match en_passant_target {
+        None => false,
+        Some(target: Coord) => coords_equal(target, to),
+    };
+    // `pawn_attacks` is exactly "diagonal by one, in this pawn's forward
+    // direction" -- precisely the geometry an en passant capture needs,
+    // already built for square-attack detection.
+    and(is_pawn_moving, and(pawn_attacks(from, to, is_white_mover), matches_target))
+}
+
+// Moves the capturing pawn, and separately clears the captured pawn's
+// square -- which is NOT `to` (that's why en passant needs its own apply
+// function rather than reusing `apply_simple_move`). The captured pawn
+// sits on the capturer's starting rank, the destination's file.
+fn apply_en_passant(board: Board, from: Coord, to: Coord) -> Board {
+    let (fr, _): Coord = from;
+    let (_, tf): Coord = to;
+    let captured_square: Coord = (fr, tf);
+    let board: Board = apply_simple_move(board, from, to);
+    set_square(board, captured_square, None)
+}
+
+// ---------------------------------------------------------------------------
+// Castling. Fully inferable from geometry -- a king moving two squares
+// along its own rank is never anything else -- so, like en passant, there
+// is no separate witness tag; `is_castle_attempt` classifies it, and
+// `can_castle`/`apply_castle` assume that classification has already been
+// done (they don't re-check that `from`/`to` describe a real castling
+// shape).
+// ---------------------------------------------------------------------------
+
+fn is_castle_attempt(board: Board, is_white_mover: bool, from: Coord, to: Coord) -> bool {
+    let is_king_moving: bool = match get_square(board, from) {
+        None => false,
+        Some((color, piece_type): Piece) => {
+            let right_color: bool = match is_white_mover {
+                true => is_white(color),
+                false => not(is_white(color)),
+            };
+            and(right_color, is_king(piece_type))
+        },
+    };
+    let (fr, ff): Coord = from;
+    let (tr, tf): Coord = to;
+    let same_rank: bool = jet::eq_8(fr, tr);
+    let two_files: bool = jet::eq_8(abs_diff_8(ff, tf), 2);
+    and(is_king_moving, and(same_rank, two_files))
+}
+
+// Kingside = the king moves toward the higher-numbered file (e.g. e1-g1).
+fn is_kingside_castle(from: Coord, to: Coord) -> bool {
+    let (_, ff): Coord = from;
+    let (_, tf): Coord = to;
+    jet::lt_8(ff, tf)
+}
+
+// Whether the mover's own rook stands on `at`. Castling rights alone don't
+// guarantee it: the rights come from the game state, not from the board.
+fn has_own_rook_at(board: Board, at: Coord, is_white_mover: bool) -> bool {
+    match get_square(board, at) {
+        None => false,
+        Some((color, piece_type): Piece) => {
+            let right_color: bool = match is_white_mover { true => is_white(color), false => not(is_white(color)), };
+            and(right_color, piece_types_equal(piece_type, PieceType::Rook))
+        },
+    }
+}
+
+fn can_castle_kingside(board: Board, rights: CastlingRights, is_white_mover: bool) -> bool {
+    let (white_k, _, black_k, _): CastlingRights = rights;
+    let has_right: bool = match is_white_mover {
+        true => white_k,
+        false => black_k,
+    };
+
+    let rank: u8 = match is_white_mover {
+        true => 0,
+        false => 7,
+    };
+    let king_square: Coord = (rank, 4);
+    let f_square: Coord = (rank, 5);
+    let g_square: Coord = (rank, 6);
+
+    let squares_empty: bool = and(is_empty(get_square(board, f_square)), is_empty(get_square(board, g_square)));
+    let by_opponent: bool = not(is_white_mover);
+    let path_safe: bool = and(
+        not(is_square_attacked(board, king_square, by_opponent)),
+        and(not(is_square_attacked(board, f_square, by_opponent)), not(is_square_attacked(board, g_square, by_opponent))),
+    );
+
+    let rook_present: bool = has_own_rook_at(board, (rank, 7), is_white_mover);
+
+    and(and(has_right, rook_present), and(squares_empty, path_safe))
+}
+
+fn can_castle_queenside(board: Board, rights: CastlingRights, is_white_mover: bool) -> bool {
+    let (_, white_q, _, black_q): CastlingRights = rights;
+    let has_right: bool = match is_white_mover {
+        true => white_q,
+        false => black_q,
+    };
+
+    let rank: u8 = match is_white_mover {
+        true => 0,
+        false => 7,
+    };
+    let king_square: Coord = (rank, 4);
+    let d_square: Coord = (rank, 3);
+    let c_square: Coord = (rank, 2);
+    let b_square: Coord = (rank, 1); // must be empty, but the king never passes through it, so it needn't be safe from attack
+
+    let squares_empty: bool = and(is_empty(get_square(board, d_square)), and(is_empty(get_square(board, c_square)), is_empty(get_square(board, b_square))));
+    let by_opponent: bool = not(is_white_mover);
+    let path_safe: bool = and(
+        not(is_square_attacked(board, king_square, by_opponent)),
+        and(not(is_square_attacked(board, d_square, by_opponent)), not(is_square_attacked(board, c_square, by_opponent))),
+    );
+
+    let rook_present: bool = has_own_rook_at(board, (rank, 0), is_white_mover);
+
+    and(and(has_right, rook_present), and(squares_empty, path_safe))
+}
+
+fn can_castle(board: Board, rights: CastlingRights, is_white_mover: bool, from: Coord, to: Coord) -> bool {
+    match is_kingside_castle(from, to) {
+        true => can_castle_kingside(board, rights, is_white_mover),
+        false => can_castle_queenside(board, rights, is_white_mover),
+    }
+}
+
+fn apply_castle_kingside(board: Board, is_white_mover: bool) -> Board {
+    let rank: u8 = match is_white_mover {
+        true => 0,
+        false => 7,
+    };
+    let board: Board = apply_simple_move(board, (rank, 4), (rank, 6)); // king e->g
+    apply_simple_move(board, (rank, 7), (rank, 5)) // rook h->f
+}
+
+fn apply_castle_queenside(board: Board, is_white_mover: bool) -> Board {
+    let rank: u8 = match is_white_mover {
+        true => 0,
+        false => 7,
+    };
+    let board: Board = apply_simple_move(board, (rank, 4), (rank, 2)); // king e->c
+    apply_simple_move(board, (rank, 0), (rank, 3)) // rook a->d
+}
+
+fn apply_castle(board: Board, is_white_mover: bool, from: Coord, to: Coord) -> Board {
+    match is_kingside_castle(from, to) {
+        true => apply_castle_kingside(board, is_white_mover),
+        false => apply_castle_queenside(board, is_white_mover),
+    }
+}
+
+// Castling rights only ever narrow, and only for purely local reasons: a
+// king or rook moving away from its home square, or a rook being captured
+// on its home square (note this is checked against BOTH `from` and `to`,
+// since an opponent capturing your rook on its home square revokes your
+// rights just as surely as you moving it yourself would).
+fn update_castling_rights(rights: CastlingRights, from: Coord, to: Coord) -> CastlingRights {
+    let (white_k, white_q, black_k, black_q): CastlingRights = rights;
+
+    let touches_white_king: bool = coords_equal(from, (0, 4));
+    let touches_white_k_rook: bool = or(coords_equal(from, (0, 7)), coords_equal(to, (0, 7)));
+    let touches_white_q_rook: bool = or(coords_equal(from, (0, 0)), coords_equal(to, (0, 0)));
+    let touches_black_king: bool = coords_equal(from, (7, 4));
+    let touches_black_k_rook: bool = or(coords_equal(from, (7, 7)), coords_equal(to, (7, 7)));
+    let touches_black_q_rook: bool = or(coords_equal(from, (7, 0)), coords_equal(to, (7, 0)));
+
+    let new_white_k: bool = and(white_k, not(or(touches_white_king, touches_white_k_rook)));
+    let new_white_q: bool = and(white_q, not(or(touches_white_king, touches_white_q_rook)));
+    let new_black_k: bool = and(black_k, not(or(touches_black_king, touches_black_k_rook)));
+    let new_black_q: bool = and(black_q, not(or(touches_black_king, touches_black_q_rook)));
+
+    (new_white_k, new_white_q, new_black_k, new_black_q)
+}
+
+// ---------------------------------------------------------------------------
+// The top-level legality check: everything above, composed. Given a
+// `GameState` and a proposed `(from, to, promotion)`, decide whether the
+// move is legal. This is the function the eventual covenant calls; it is
+// meant to be safe to call directly on witness-decoded values without the
+// caller having validated anything first (it checks `is_valid_coord`
+// itself, as its very first action, per the "a type that can represent
+// invalid values must have that checked against the witness" principle).
+// ---------------------------------------------------------------------------
+
+// En passant needs its own "does this leave my king in check" check,
+// distinct from `leaves_own_king_in_check`, because it's not just the
+// mover that leaves its square -- the captured pawn disappears from a
+// THIRD square that isn't `to`. This is what makes the classic "en
+// passant discovered check" position possible (two pawns side by side on
+// the same rank, both blocking a rook's attack on the king; capturing en
+// passant removes both of them from that rank at once), which
+// `apply_simple_move` alone cannot model.
+fn leaves_own_king_in_check_after_en_passant(board: Board, is_white_mover: bool, from: Coord, to: Coord) -> bool {
+    let new_board: Board = apply_en_passant(board, from, to);
+    is_in_check(new_board, is_white_mover)
+}
+
+// Note on promotion and self-check: deliberately reuses
+// `leaves_own_king_in_check` (which moves the piece as-is) rather than
+// `apply_promotion` (which also changes its type). This is safe, not just
+// convenient: check-safety only depends on which squares are OCCUPIED (for
+// blocking) -- `is_in_check`/`is_square_attacked` are only ever asked about
+// the OPPONENT'S pieces attacking the mover's own king, never about the
+// mover's own pieces, so what the promoted piece's type becomes cannot
+// change whether this move leaves the mover's own king in check.
+// See `dispatch_move_kind`'s comment on why the expensive check-safety
+// calls are gated behind a `match` on the cheap checks rather than
+// combined with `and()`.
+fn validate_pawn_move(board: Board, is_white_mover: bool, en_passant_target: Option<Coord>, from: Coord, to: Coord, promotion: Option<PieceType>) -> bool {
+    match is_en_passant_capture(board, is_white_mover, en_passant_target, from, to) {
+        true => match is_none::<PieceType>(promotion) {
+            false => false,
+            true => not(leaves_own_king_in_check_after_en_passant(board, is_white_mover, from, to)),
+        },
+        false => {
+            let geometry_ok: bool = pawn_can_reach(board, is_white_mover, from, to);
+            let promotion_ok: bool = pawn_move_promotion_consistent(is_white_mover, to, promotion);
+            match and(geometry_ok, promotion_ok) {
+                false => false,
+                true => not(leaves_own_king_in_check(board, is_white_mover, from, to)),
+            }
+        },
+    }
+}
+
+// Castling deliberately does NOT get an additional `leaves_own_king_in_check`
+// check here: `can_castle_kingside`/`can_castle_queenside` already verify
+// that the king's start, passed-through, and landing squares are all
+// unattacked -- checked against the board as it stands BEFORE the rook
+// moves, which is the official rule's own definition, and standard
+// practice (moving a rook out of its own home square cannot newly expose
+// an attack on any of those three squares in a way the pre-move check
+// would miss). Adding a second check would be redundant, not safer.
+// Every branch below deliberately gates the expensive `leaves_own_king_in_check`
+// / `can_castle` call behind a `match` on the CHEAP checks (promotion
+// consistency, geometry), rather than combining them with `and()`. This
+// isn't just style: `and()`/`or()` are plain functions, and function
+// arguments are evaluated eagerly in SimplicityHL -- there is no
+// short-circuiting, unlike a native `match`. `and(cheap, expensive_check())`
+// always pays for `expensive_check()` even when `cheap` is already false.
+// That's a real, avoidable cost every time (`leaves_own_king_in_check` is
+// one of the most expensive operations in this file), not a speculative
+// optimization. It matters for correctness too: a rejected move on a board
+// without the mover's king (which can't happen in a real game) would
+// otherwise panic inside the eagerly-evaluated safety check instead of
+// being cleanly rejected for the real, cheaper reason.
+fn dispatch_move_kind(board: Board, is_white_mover: bool, mover_type: PieceType, rights: CastlingRights, en_passant_target: Option<Coord>, from: Coord, to: Coord, promotion: Option<PieceType>) -> bool {
+    match is_king(mover_type) {
+        true => match is_castle_attempt(board, is_white_mover, from, to) {
+            true => match is_none::<PieceType>(promotion) {
+                false => false,
+                true => can_castle(board, rights, is_white_mover, from, to),
+            },
+            false => match and(is_none::<PieceType>(promotion), is_king_step(from, to)) {
+                false => false,
+                true => not(leaves_own_king_in_check(board, is_white_mover, from, to)),
+            },
+        },
+        false => match is_pawn(mover_type) {
+            true => validate_pawn_move(board, is_white_mover, en_passant_target, from, to, promotion),
+            false => {
+                let geometry_ok: bool = match mover_type {
+                    PieceType::Knight => is_knight_move(from, to),
+                    PieceType::Bishop => bishop_can_reach(board, from, to),
+                    PieceType::Rook => rook_can_reach(board, from, to),
+                    PieceType::Queen => queen_can_reach(board, from, to),
+                    PieceType::Pawn => false, // unreachable: handled above
+                    PieceType::King => false, // unreachable: handled above
+                };
+                match and(is_none::<PieceType>(promotion), geometry_ok) {
+                    false => false,
+                    true => not(leaves_own_king_in_check(board, is_white_mover, from, to)),
+                }
+            },
+        },
+    }
+}
+
+fn is_legal_move_on_valid_coords(board: Board, is_white_mover: bool, rights: CastlingRights, en_passant_target: Option<Coord>, from: Coord, to: Coord, promotion: Option<PieceType>) -> bool {
+    match get_square(board, from) {
+        None => false, // nothing to move
+        Some((mover_color, mover_type): Piece) => {
+            let right_color: bool = match is_white_mover {
+                true => is_white(mover_color),
+                false => not(is_white(mover_color)),
+            };
+            let destination_own_color: bool = same_color(Some((mover_color, mover_type)), get_square(board, to));
+            match and(right_color, not(destination_own_color)) {
+                false => false,
+                true => dispatch_move_kind(board, is_white_mover, mover_type, rights, en_passant_target, from, to, promotion),
+            }
+        },
+    }
+}
+
+fn is_legal_move(state: GameState, from: Coord, to: Coord, promotion: Option<PieceType>) -> bool {
+    let (board, side_to_move, rights, en_passant_target, _halfmove_clock): GameState = state;
+    match and(is_valid_coord(from), is_valid_coord(to)) {
+        false => false,
+        true => is_legal_move_on_valid_coords(board, is_white(side_to_move), rights, en_passant_target, from, to, promotion),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Applying an already-legal move. Everything above this point only ever
+// asks "would this move be legal" -- this is the first place in the file
+// that actually PRODUCES the resulting board for an arbitrary move, rather
+// than a specific already-classified one (`apply_simple_move`/
+// `apply_castle`/`apply_en_passant`/`apply_promotion` each assume their own
+// specific move shape and don't classify anything themselves).
+//
+// `apply_move` mirrors `dispatch_move_kind`'s classification exactly
+// (castle / en passant / promotion / plain), but calls the matching
+// `apply_*` function instead of the matching legality check -- it is NOT a
+// second, independent way of deciding what kind of move this is; if that
+// classification ever changes, this needs to change with it.
+//
+// Callers are trusted to have already confirmed the move is legal (see
+// `apply_move_step` below, which always checks `is_legal_move` first) --
+// `apply_move` does no legality checking of its own, only classification.
+// ---------------------------------------------------------------------------
+
+fn apply_move(board: Board, is_white_mover: bool, mover_type: PieceType, en_passant_target: Option<Coord>, from: Coord, to: Coord, promotion: Option<PieceType>) -> Board {
+    match is_king(mover_type) {
+        true => match is_castle_attempt(board, is_white_mover, from, to) {
+            true => apply_castle(board, is_white_mover, from, to),
+            false => apply_simple_move(board, from, to),
+        },
+        false => match is_pawn(mover_type) {
+            true => match is_en_passant_capture(board, is_white_mover, en_passant_target, from, to) {
+                true => apply_en_passant(board, from, to),
+                false => match promotion {
+                    None => apply_simple_move(board, from, to),
+                    Some(piece_type: PieceType) => apply_promotion(board, from, to, is_white_mover, piece_type),
+                },
+            },
+            false => apply_simple_move(board, from, to),
+        },
+    }
+}
+
+// One step of a move sequence: checks the move is legal (aborting the whole
+// sequence otherwise -- see the `fold` callback shape below), applies it,
+// and advances every other part of `GameState` (whose turn it is, castling
+// rights, the en passant target) to match. `halfmove_clock` is threaded
+// through unchanged: nothing in this file's legality logic consumes it, so
+// there is nothing to compute yet -- tracking the 50-move rule for real is
+// future covenant work, not something this test-harness function needs to
+// simulate correctly.
+fn apply_move_step(mv: Move, state: GameState) -> GameState {
+    let (from, to, promotion): Move = mv;
+    assert!(is_legal_move(state, from, to, promotion));
+
+    let (board, side_to_move, rights, en_passant_target, halfmove_clock): GameState = state;
+    let is_white_mover: bool = is_white(side_to_move);
+    let mover_type: PieceType = match get_square(board, from) {
+        None => panic!(), // unreachable: is_legal_move just confirmed a piece of ours is on `from`
+        Some((_, piece_type): Piece) => piece_type,
+    };
+
+    let new_board: Board = apply_move(board, is_white_mover, mover_type, en_passant_target, from, to, promotion);
+    let new_rights: CastlingRights = update_castling_rights(rights, from, to);
+    let new_en_passant_target: Option<Coord> = next_en_passant_target(is_white_mover, mover_type, from, to);
+    let new_side_to_move: Color = match side_to_move {
+        Color::White => Color::Black,
+        Color::Black => Color::White,
+    };
+
+    (new_board, new_side_to_move, new_rights, new_en_passant_target, halfmove_clock)
+}
+
+// ---------------------------------------------------------------------------
+// Stalemate claims. The contract can never itself establish
+// "no legal move exists" without enumerating moves, so it doesn't try to.
+// A stalemate claim has exactly one CHEAP, checkable precondition (the
+// claimed-stalemated player is not in check -- if they were, "no reply"
+// would mean checkmate, not stalemate) and becomes final only if nobody
+// disproves it by producing an actual legal move within whatever window
+// the covenant enforces. This mirrors en passant and castling: the
+// interesting logic is a pure function of (state, proposed action), and
+// the multi-transaction "who gets to respond, by when" choreography is
+// covenant territory, not chess rules.
+// ---------------------------------------------------------------------------
+
+fn is_valid_stalemate_claim(board: Board, is_white_to_move: bool) -> bool {
+    not(is_in_check(board, is_white_to_move))
+}
+
+// Disproves a stalemate claim: true if (from, to, promotion) is an actual
+// legal move for the claimed-stalemated side. This is exactly
+// `is_legal_move` -- kept as its own named function purely to document
+// intent at the call site, the same reason `pawn_attacks` stayed separate
+// from `pawn_can_reach` despite the geometric overlap.
+fn refutes_stalemate_claim(state: GameState, from: Coord, to: Coord, promotion: Option<PieceType>) -> bool {
+    is_legal_move(state, from, to, promotion)
+}
+
+// ---------------------------------------------------------------------------
+// The shape of what a player can submit on their turn -- the canonical
+// SimplicityHL "witness picks one of several predefined actions" idiom.
+//
+// Only `Move` and `ClaimStalemate` have chess-rules content to validate
+// here (`is_legal_move` and `is_valid_stalemate_claim`/
+// `refutes_stalemate_claim`, respectively). `OfferDraw`, `AcceptDraw`, and
+// `Resign` deliberately get NO validity function of their own: offering,
+// accepting, or resigning isn't more or less "legal" in the rules-of-chess
+// sense the way a move is. Whether one is ALLOWED at a given moment (is
+// there actually a pending offer to accept? is it this player's turn to
+// act at all?) is state-machine bookkeeping that belongs in the covenant,
+// not a chess rule to encode here -- inventing one would be solving a
+// problem that doesn't exist at this layer.
+enum GameAction {
+    Move(Coord, Coord, Option<PieceType>),
+    ClaimStalemate,
+    OfferDraw,
+    AcceptDraw,
+    Resign,
+}
+
+fn main() {
+    let empty_rank: Rank = [None, None, None, None, None, None, None, None];
+    let empty_board: Board = [empty_rank, empty_rank, empty_rank, empty_rank, empty_rank, empty_rank, empty_rank, empty_rank];
+
+    // ---- is_square_attacked ----
+    assert!(not(is_square_attacked(empty_board, (3, 3), true)));
+    assert!(not(is_square_attacked(empty_board, (3, 3), false)));
+
+    // Black rook on a1: attacks straight along the rank/file, not diagonally.
+    let b: Board = set_square(empty_board, (0, 0), black_piece(PieceType::Rook));
+    assert!(is_square_attacked(b, (7, 0), false)); // a1-a8
+    assert!(is_square_attacked(b, (0, 7), false)); // a1-h1
+    assert!(not(is_square_attacked(b, (7, 7), false))); // a1-h8 is a diagonal, not a rook move
+    assert!(not(is_square_attacked(b, (7, 0), true))); // wrong color
+
+    // Same rook, blocked by an intervening piece partway up the file.
+    let b: Board = set_square(b, (3, 0), white_piece(PieceType::Pawn));
+    assert!(not(is_square_attacked(b, (7, 0), false))); // a8 is now out of reach
+    assert!(is_square_attacked(b, (2, 0), false)); // a3 is still in reach
+    assert!(is_square_attacked(b, (3, 0), false)); // can still attack (capture) the blocker itself
+
+    // White knight on b1: attacks a3/c3, not b2/b3.
+    let b: Board = set_square(empty_board, (0, 1), white_piece(PieceType::Knight));
+    assert!(is_square_attacked(b, (2, 0), true));
+    assert!(is_square_attacked(b, (2, 2), true));
+    assert!(not(is_square_attacked(b, (1, 1), true)));
+    assert!(not(is_square_attacked(b, (2, 1), true)));
+
+    // Black king on e8: attacks its 8 neighbors only.
+    let b: Board = set_square(empty_board, (7, 4), black_piece(PieceType::King));
+    assert!(is_square_attacked(b, (6, 4), false));
+    assert!(is_square_attacked(b, (6, 3), false));
+    assert!(is_square_attacked(b, (7, 3), false));
+    assert!(is_square_attacked(b, (6, 5), false));
+    assert!(not(is_square_attacked(b, (5, 4), false))); // two squares away
+
+    // White pawn on e4: attacks d5/f5, NOT e5 even though it can push there.
+    let b: Board = set_square(empty_board, (3, 4), white_piece(PieceType::Pawn));
+    assert!(is_square_attacked(b, (4, 3), true));
+    assert!(is_square_attacked(b, (4, 5), true));
+    assert!(not(is_square_attacked(b, (4, 4), true)));
+    // Black pawn on e5: attacks d4/f4 (toward decreasing rank).
+    let b: Board = set_square(empty_board, (4, 4), black_piece(PieceType::Pawn));
+    assert!(is_square_attacked(b, (3, 3), false));
+    assert!(is_square_attacked(b, (3, 5), false));
+    assert!(not(is_square_attacked(b, (3, 4), false)));
+
+    // Bishop on c1, diagonal to a3 and to h6; blocked by an own-color piece partway.
+    let b: Board = set_square(empty_board, (0, 2), white_piece(PieceType::Bishop));
+    assert!(is_square_attacked(b, (2, 0), true));
+    assert!(is_square_attacked(b, (5, 7), true));
+    assert!(not(is_square_attacked(b, (7, 7), true))); // h8 -- one further than the clear diagonal reaches from c1 (would need a1-h8, not c1)
+    let b: Board = set_square(b, (2, 4), white_piece(PieceType::Knight));
+    assert!(not(is_square_attacked(b, (5, 7), true))); // blocked
+    assert!(is_square_attacked(b, (2, 4), true)); // can still attack the blocker itself
+
+    // Queen on d1: attacks along file, rank, and both diagonals.
+    let b: Board = set_square(empty_board, (0, 3), white_piece(PieceType::Queen));
+    assert!(is_square_attacked(b, (7, 3), true)); // d8, straight
+    assert!(is_square_attacked(b, (0, 7), true)); // h1, straight
+    assert!(is_square_attacked(b, (3, 6), true)); // g4, diagonal
+    assert!(is_square_attacked(b, (4, 7), true)); // h5, diagonal
+    assert!(not(is_square_attacked(b, (5, 1), true))); // b6 is neither straight nor diagonal from d1
+
+    // Corner and edge cases: a1 and h8 rays shouldn't wrap or go out of bounds.
+    let b: Board = set_square(empty_board, (0, 0), white_piece(PieceType::Rook));
+    assert!(is_square_attacked(b, (0, 7), true)); // full rank
+    assert!(is_square_attacked(b, (7, 0), true)); // full file
+    let b: Board = set_square(empty_board, (0, 0), white_piece(PieceType::Bishop));
+    assert!(is_square_attacked(b, (7, 7), true)); // full a1-h8 diagonal
+
+    // ---- find_king / is_in_check ----
+    let b: Board = set_square(empty_board, (0, 4), white_piece(PieceType::King));
+    let b: Board = set_square(b, (7, 3), black_piece(PieceType::King));
+    assert!(not(is_in_check(b, true)));
+    let b: Board = set_square(b, (7, 4), black_piece(PieceType::Rook));
+    assert!(is_in_check(b, true));
+    assert!(not(is_in_check(b, false)));
+    let b: Board = set_square(b, (3, 4), white_piece(PieceType::Pawn));
+    assert!(not(is_in_check(b, true)));
+
+    // ---- pin ----
+    assert!(leaves_own_king_in_check(b, true, (3, 4), (4, 3)));
+    assert!(not(leaves_own_king_in_check(b, true, (3, 4), (4, 4))));
+
+    // ---- castling (exercises is_square_attacked 3x per call) ----
+    let full_rights: CastlingRights = (true, true, true, true);
+    let b: Board = set_square(empty_board, (0, 4), white_piece(PieceType::King));
+    let b: Board = set_square(b, (0, 0), white_piece(PieceType::Rook));
+    let b: Board = set_square(b, (0, 7), white_piece(PieceType::Rook));
+    assert!(can_castle_kingside(b, full_rights, true));
+    assert!(can_castle_queenside(b, full_rights, true));
+    let attacked: Board = set_square(b, (7, 5), black_piece(PieceType::Rook));
+    assert!(not(can_castle_kingside(attacked, full_rights, true)));
+    assert!(can_castle_queenside(attacked, full_rights, true));
+
+    // ---- is_legal_move: full capstone, a few representative scenarios ----
+    let no_rights: CastlingRights = (false, false, false, false);
+    let b: Board = set_square(empty_board, (0, 1), white_piece(PieceType::Knight));
+    let b: Board = set_square(b, (0, 4), white_piece(PieceType::King));
+    let state: GameState = (b, Color::White, no_rights, None, 0);
+    assert!(is_legal_move(state, (0, 1), (2, 2), None));
+    assert!(not(is_legal_move(state, (0, 1), (1, 1), None)));
+}

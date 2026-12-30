@@ -1,0 +1,2 @@
+# The tests compile simf/*.simf directly (see src/programs.rs), so this project
+# doesn't use `simplex build`. Run ./regenerate.sh after changing ../chess.simf.
