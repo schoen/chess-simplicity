@@ -2,7 +2,10 @@
 //! positions in FEN and moves in UCI notation. See the header of
 //! `fixtures/moves.txt` for the format.
 
-use crate::board_literal::{custom_board, game_state, mv};
+use simplex::elements::Program;
+
+use crate::board_literal::{custom_board, game_state, moves, mv};
+use crate::witness::ChessWitness;
 
 const MOVES: &str = include_str!("../fixtures/moves.txt");
 const STALEMATE: &str = include_str!("../fixtures/stalemate.txt");
@@ -35,6 +38,36 @@ pub struct ClaimCase {
     pub board: String,
     /// The side to move, `White` or `Black`.
     pub side_to_move: &'static str,
+}
+
+impl MoveCase {
+    /// The padded witness for `program`, the move-sequence program.
+    ///
+    /// # Panics
+    /// If `program` doesn't compile.
+    #[must_use]
+    pub fn witness(&self, program: &Program) -> ChessWitness {
+        ChessWitness::new(program)
+            .expect("program should expose its declared witness types")
+            .set("INITIAL_STATE", self.state.clone())
+            .set("MOVES", moves(self.steps.clone()))
+            .with_budget_padding()
+    }
+}
+
+impl ClaimCase {
+    /// The padded witness for `program`, the stalemate-claim program.
+    ///
+    /// # Panics
+    /// If `program` doesn't compile.
+    #[must_use]
+    pub fn witness(&self, program: &Program) -> ChessWitness {
+        ChessWitness::new(program)
+            .expect("program should expose its declared witness types")
+            .set("BOARD", self.board.clone())
+            .set("SIDE_TO_MOVE", format!("Color::{}", self.side_to_move))
+            .with_budget_padding()
+    }
 }
 
 /// Every case in `fixtures/moves.txt`, in file order.
@@ -98,6 +131,30 @@ pub fn claim_cases() -> Vec<ClaimCase> {
             }
         })
         .collect()
+}
+
+/// The case named `name` in `fixtures/moves.txt`.
+///
+/// # Panics
+/// If there is no such case, or the file is malformed.
+#[must_use]
+pub fn move_case(name: &str) -> MoveCase {
+    move_cases()
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("fixtures/moves.txt has no case named {name}"))
+}
+
+/// The case named `name` in `fixtures/stalemate.txt`.
+///
+/// # Panics
+/// If there is no such case, or the file is malformed.
+#[must_use]
+pub fn claim_case(name: &str) -> ClaimCase {
+    claim_cases()
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("fixtures/stalemate.txt has no case named {name}"))
 }
 
 /// The case lines of a fixture file: (line number, section, fields).

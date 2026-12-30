@@ -16,7 +16,7 @@ Elements regtest node.
 | `simplex/fixtures/` | Rules test cases in FEN and UCI notation (`moves.txt`, `stalemate.txt`), and `check.py`, which checks their verdicts with python-chess. |
 | `simplex/src/fixtures.rs` | Reads the fixture files into witness values. |
 | `simplex/tests/rules.rs` | Unit tests that run every fixture without a node. |
-| `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node. |
+| `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node, for a selection of the fixtures. |
 | `notes/covenant-design.md` | The planned covenant: game setup, moves, endings, and the prize pool. |
 
 ## Running the tests
@@ -58,19 +58,19 @@ with the same names in `simplex/src/witness.rs`.
 
 A spend is checked against its budget using the static cost bound of the
 pruned program, which depends on the witness. To record that cost for every
-test fixture, set `CHESS_COST_REPORT` to an absolute file path:
+test fixture, set `CHESS_COST_REPORT` to an absolute file path when running
+the unit tests. From `simplex/`:
 
 ```
-cd ~/src/chess/simplex
 rm -f target/costs.tsv
-CHESS_COST_REPORT=$PWD/target/costs.tsv simplex test --no-fail-fast
+CHESS_COST_REPORT=$PWD/target/costs.tsv simplex test --unit --test-threads 8 --no-fail-fast
 ```
 
 Each fixture appends a tab-separated row. The columns are:
 
 | Column | Meaning |
 | --- | --- |
-| `test` | Test name |
+| `test` | Fixture name |
 | `program` | `moves` or `stalemate` |
 | `outcome` | `accepted`, or `rejected` if the program rejects the witness (no costs are given) |
 | `chess_wu` | Cost of the chess logic alone, measured with the program's `_unpadded` variant |

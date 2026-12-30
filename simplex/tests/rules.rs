@@ -9,10 +9,13 @@
 //! by the program itself: a failed assertion, an explicit failure or an
 //! unwrap of `None`, and not, for example, a witness that doesn't fit its
 //! budget.
+//!
+//! With `CHESS_COST_REPORT` set, each case also adds a row to the cost
+//! report (see `chess_simplex::cost`).
 
-use chess_simplex::board_literal::moves;
-use chess_simplex::fixtures::{ClaimCase, MoveCase, claim_cases, move_cases};
-use chess_simplex::programs::{CHESS_SOURCE, CHESS_STALEMATE_SOURCE, compile};
+use chess_simplex::cost;
+use chess_simplex::fixtures::{claim_cases, move_cases};
+use chess_simplex::programs::{CHESS_SOURCE, CHESS_STALEMATE_SOURCE, CHESS_STALEMATE_UNPADDED_SOURCE, CHESS_UNPADDED_SOURCE, compile};
 use chess_simplex::witness::ChessWitness;
 use simplex::elements::{Program, TestContext, UnitMode};
 use simplex::{Outcome, Rejection};
@@ -32,19 +35,23 @@ fn outcome_fits(outcome: Outcome, accept: bool) -> bool {
     }
 }
 
-/// Runs each case with `run`, and panics listing every case whose outcome is wrong.
+/// Runs each case against the program compiled from `source`, and panics listing
+/// every case whose outcome is wrong. `describe` gives a case's name, whether
+/// the program must accept it, and its witness.
 fn check_all<C>(
     context: &TestContext<UnitMode>,
-    program: &Program,
+    (source, unpadded_source): (&'static str, &'static str),
     cases: &[C],
-    describe: impl Fn(&C) -> (&str, bool, ChessWitness),
+    describe: impl Fn(&C, &Program) -> (String, bool, ChessWitness),
 ) {
     assert!(!cases.is_empty(), "the section has no cases");
+    let program = compile(source);
     let mut failures = Vec::new();
     for case in cases {
-        let (name, accept, witness) = describe(case);
+        let (name, accept, witness) = describe(case, &program);
+        cost::record(&name, source, unpadded_source, &witness);
         let expected = if accept { "accepted" } else { "rejected by the program" };
-        match context.run(program, witness) {
+        match context.run(&program, witness) {
             Ok(outcome) if outcome_fits(outcome, accept) => {}
             Ok(outcome) => failures.push(format!("{name}: expected {expected}, got {outcome}")),
             Err(err) => failures.push(format!("{name}: {err}")),
@@ -60,28 +67,16 @@ fn check_all<C>(
 }
 
 fn check_moves(context: &TestContext<UnitMode>, section: &str) {
-    let program = compile(CHESS_SOURCE);
-    let cases: Vec<MoveCase> = move_cases().into_iter().filter(|c| c.section == section).collect();
-    check_all(context, &program, &cases, |case| {
-        let witness = ChessWitness::new(&program)
-            .expect("program should expose its declared witness types")
-            .set("INITIAL_STATE", case.state.clone())
-            .set("MOVES", moves(case.steps.clone()))
-            .with_budget_padding();
-        (&case.name, case.legal, witness)
+    let cases: Vec<_> = move_cases().into_iter().filter(|c| c.section == section).collect();
+    check_all(context, (CHESS_SOURCE, CHESS_UNPADDED_SOURCE), &cases, |case, program| {
+        (case.name.clone(), case.legal, case.witness(program))
     });
 }
 
 fn check_claims(context: &TestContext<UnitMode>, section: &str) {
-    let program = compile(CHESS_STALEMATE_SOURCE);
-    let cases: Vec<ClaimCase> = claim_cases().into_iter().filter(|c| c.section == section).collect();
-    check_all(context, &program, &cases, |case| {
-        let witness = ChessWitness::new(&program)
-            .expect("program should expose its declared witness types")
-            .set("BOARD", case.board.clone())
-            .set("SIDE_TO_MOVE", format!("Color::{}", case.side_to_move))
-            .with_budget_padding();
-        (&case.name, case.valid, witness)
+    let cases: Vec<_> = claim_cases().into_iter().filter(|c| c.section == section).collect();
+    check_all(context, (CHESS_STALEMATE_SOURCE, CHESS_STALEMATE_UNPADDED_SOURCE), &cases, |case, program| {
+        (case.name.clone(), case.valid, case.witness(program))
     });
 }
 

@@ -17,10 +17,10 @@
 valid_claim_genuine_stalemate | valid | k7/2K5/1Q6/8/8/8/8/8 b - - 0 1
 
 # Two lone kings, far apart: the claim's cheap precondition (not in
-# check) is met, so this still broadcasts successfully -- meeting the
+# check) is met, so the claim is accepted -- meeting the
 # precondition is not the same as the claim being true. A real
 # refutation move (a7) exists for this exact position; see
-# `legal_stalemate_claim_refutation` in `legality.rs`.
+# `legal_stalemate_claim_refutation` in moves.txt.
 valid_claim_precondition_met_but_actually_refutable | valid | k7/8/8/8/8/8/8/7K b - - 0 1
 
 # Black king a8, white rook a1: direct check along the a-file. Can't

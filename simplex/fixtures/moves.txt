@@ -414,7 +414,8 @@ legal_checkmating_rook_move_from_endgame_position | legal | 6k1/5ppp/8/8/8/8/8/K
 
 # Two lone kings, far apart: black's king (a8) has three completely
 # open neighbors. `is_valid_stalemate_claim`'s cheap precondition (not
-# in check) is met here too -- see `stalemate.rs` -- but a7 is a real
+# in check) is met here too -- see `valid_claim_precondition_met_but_actually_refutable`
+# in stalemate.txt -- but a7 is a real
 # legal move for Black, so this move disproves the claim. This is
 # exactly `refutes_stalemate_claim`, which is just `is_legal_move`
 # under a different name (see the comment on that function).

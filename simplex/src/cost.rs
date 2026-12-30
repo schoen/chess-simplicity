@@ -70,7 +70,7 @@ pub fn measure(program: &Program, witness: WitnessValues) -> anyhow::Result<Cost
 
 /// If `CHESS_COST_REPORT` is set, measures `witness` against the padded
 /// program it was built for and against the unpadded variant, and appends a
-/// row to the report. Does nothing otherwise.
+/// row for the fixture `test` to the report. Does nothing otherwise.
 ///
 /// `chess_wu` is the unpadded cost, the chess logic alone. `padded_wu`,
 /// `budget_wu` and `headroom_wu` describe the spend as broadcast. A fixture
@@ -79,15 +79,10 @@ pub fn measure(program: &Program, witness: WitnessValues) -> anyhow::Result<Cost
 ///
 /// # Panics
 /// If the report file can't be written.
-pub fn record(padded_source: &'static str, unpadded_source: &'static str, witness: &ChessWitness) {
+pub fn record(test: &str, padded_source: &'static str, unpadded_source: &'static str, witness: &ChessWitness) {
     let Some(path) = std::env::var_os(REPORT_ENV) else {
         return;
     };
-    let test = std::thread::current()
-        .name()
-        .unwrap_or("unknown")
-        .trim_end_matches("__smplx_test")
-        .to_string();
     let program_name = if padded_source == crate::programs::CHESS_SOURCE {
         "moves"
     } else {
