@@ -116,6 +116,21 @@ To list the fixtures from most to least expensive:
 sort -t$'\t' -k4,4nr target/costs.tsv | column -t -s$'\t'
 ```
 
+## Inspecting the covenant's transactions
+
+The regtest tests of the game covenant can record every transaction they
+broadcast. Set `CHESS_TX_LOG` to an absolute file path; from `simplex/`:
+
+```
+rm -f target/transactions.tsv
+CHESS_TX_LOG=$PWD/target/transactions.tsv simplex test game_to_checkmate_on_regtest
+```
+
+Each confirmed transaction appends a tab-separated row: a label such as
+`checkmate game: move 15 (e1g1)`, the txid, the weight, and the
+transaction in hex, which an Elements transaction decoder such as
+`elements-cli decoderawtransaction` can show in full.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

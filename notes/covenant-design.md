@@ -222,5 +222,10 @@ key path.
 - **Playing off chain.** Players could exchange signed moves off chain and
   use the chain only for disputes, narrowed to a single move by bisection
   as in refereed delegation of computation (Canetti, Riva and Rothblum).
-- **Budget.** Each transaction checks one action, so per-spend cost should
-  be like the single-move tests, but the covenant's own checks add to it.
+- **Fees and padding.** A move's transaction is about 78,000 WU, of which
+  about 65,500 is budget padding: two 1024-element chunks, the same for
+  every action. The pruned program is about 7,000 bytes for a move and
+  2,000 for a timeout, so most actions need less padding than they carry.
+  Padding sized to each action, a cheaper padding mechanism, settling
+  cooperatively through the key path, or playing off chain would each
+  reduce the fees.

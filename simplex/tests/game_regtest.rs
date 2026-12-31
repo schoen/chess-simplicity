@@ -2,7 +2,11 @@
 //! each player signing their own actions and paying their own fees.
 
 use chess_simplex::game::{Game, GameState, Phase, START, move_action, refute_action};
-use simplex::elements::{Script, TestContext, Utxo};
+use std::fs::OpenOptions;
+use std::io::Write;
+
+use simplex::elements::{Script, TestContext, TxReceipt, Utxo};
+use simplex::simplicityhl::elements::encode::serialize_hex;
 
 /// The starting position after 1. e4.
 const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
@@ -38,6 +42,21 @@ const STALEMATE: &str = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1";
 /// Black to move, not in check, with legal moves (h8g8 and h8h7).
 const NOT_STALEMATE: &str = "7k/8/5K2/8/8/8/8/8 b - - 0 1";
 
+/// Waits for a broadcast transaction to confirm. If `CHESS_TX_LOG` is set to
+/// a file path, appends a tab-separated row to it: `label`, the txid, the
+/// transaction's weight, and the transaction in hex.
+fn confirm(context: &TestContext, receipt: TxReceipt<'_>, label: &str) -> anyhow::Result<()> {
+    receipt.wait()?;
+    let txid = receipt.txid();
+    if let Some(path) = std::env::var_os("CHESS_TX_LOG") {
+        let tx = context.get_default_provider().fetch_transaction(&txid)?;
+        let row = format!("{label}\t{txid}\t{}\t{}\n", tx.weight(), serialize_hex(&tx));
+        // One write per row, so rows from different tests don't interleave.
+        OpenOptions::new().create(true).append(true).open(path)?.write_all(row.as_bytes())?;
+    }
+    Ok(())
+}
+
 /// The unspent outputs paying `script`.
 fn utxos_at(context: &TestContext, script: &Script) -> anyhow::Result<Vec<Utxo>> {
     Ok(context.get_default_provider().fetch_scripthash_utxos(script)?)
@@ -61,14 +80,14 @@ fn new_game(context: &TestContext) -> anyhow::Result<Game> {
         *context.get_network(),
     );
     for wallet in [&game.white, &game.black] {
-        context.get_default_wallet().send(wallet.get_address().script_pubkey(), 200_000)?.wait()?;
+        confirm(context, context.get_default_wallet().send(wallet.get_address().script_pubkey(), 200_000)?, "fund a player")?;
     }
     Ok(game)
 }
 
 /// Funds a game output committing to `state` from the default wallet.
 fn fund(context: &TestContext, game: &Game, state: &GameState) -> anyhow::Result<()> {
-    context.get_default_wallet().send(game.game_script(state), game.held(state))?.wait()?;
+    confirm(context, context.get_default_wallet().send(game.game_script(state), game.held(state))?, "fund the game")?;
     Ok(())
 }
 
@@ -104,7 +123,7 @@ fn game_draw_on_regtest(context: TestContext) -> anyhow::Result<()> {
         None,
         true,
     );
-    game.white.broadcast(&dt)?.wait()?;
+    confirm(&context, game.white.broadcast(&dt)?, "draw: 1. e4")?;
 
     let offered = game.state(AFTER_E5, Phase::DrawOffered);
     let dt = game.draft(
@@ -115,10 +134,10 @@ fn game_draw_on_regtest(context: TestContext) -> anyhow::Result<()> {
         None,
         true,
     );
-    game.black.broadcast(&dt)?.wait()?;
+    confirm(&context, game.black.broadcast(&dt)?, "draw: 1... e5, offering a draw")?;
 
     let dt = game.draft(&offered, game_utxo(&context, &game, &offered)?, "Action::AcceptDraw", game.split(), None, true);
-    game.white.broadcast(&dt)?.wait()?;
+    confirm(&context, game.white.broadcast(&dt)?, "draw: accept")?;
 
     // Each player received their stake back.
     assert_paid(&context, &game.white_payout, game.stake)?;
@@ -133,7 +152,7 @@ fn game_resignation_on_regtest(context: TestContext) -> anyhow::Result<()> {
     fund(&context, &game, &start)?;
     let utxo = game_utxo(&context, &game, &start)?;
     let dt = game.draft(&start, utxo, "Action::Resign(Color::Black)", vec![game.white_wins()], None, true);
-    game.black.broadcast(&dt)?.wait()?;
+    confirm(&context, game.black.broadcast(&dt)?, "resignation: Black resigns")?;
     assert_paid(&context, &game.white_payout, game.pool())
 }
 
@@ -152,7 +171,7 @@ fn game_timeout_on_regtest(context: TestContext) -> anyhow::Result<()> {
         "the node should refuse a timeout before the game output is old enough"
     );
     mine(&context, game.move_timeout)?;
-    game.black.broadcast(&timeout(utxo))?.wait()?;
+    confirm(&context, game.black.broadcast(&timeout(utxo))?, "timeout: claim")?;
     assert_paid(&context, &game.black_payout, game.pool())
 }
 
@@ -167,12 +186,12 @@ fn game_stalemate_on_regtest(context: TestContext) -> anyhow::Result<()> {
 
     let utxo = game_utxo(&context, &game, &position)?;
     let dt = game.draft(&position, utxo, "Action::ClaimStalemate", vec![game.game_output(&claimed)], None, true);
-    game.black.broadcast(&dt)?.wait()?;
+    confirm(&context, game.black.broadcast(&dt)?, "stalemate: claim")?;
 
     mine(&context, game.claim_window)?;
     let utxo = game_utxo(&context, &game, &claimed)?;
     let dt = game.draft(&claimed, utxo, "Action::FinalizeStalemate", game.split(), Some(game.claim_window), true);
-    game.white.broadcast(&dt)?.wait()?;
+    confirm(&context, game.white.broadcast(&dt)?, "stalemate: finalize")?;
     assert_paid(&context, &game.white_payout, game.stake)?;
     assert_paid(&context, &game.black_payout, game.stake)
 }
@@ -188,11 +207,11 @@ fn game_refutation_on_regtest(context: TestContext) -> anyhow::Result<()> {
 
     let utxo = game_utxo(&context, &game, &position)?;
     let dt = game.draft(&position, utxo, "Action::ClaimStalemate", vec![game.game_output(&claimed)], None, true);
-    game.black.broadcast(&dt)?.wait()?;
+    confirm(&context, game.black.broadcast(&dt)?, "refutation: false claim")?;
 
     let utxo = game_utxo(&context, &game, &claimed)?;
     let dt = game.draft(&claimed, utxo, &refute_action("h8g8"), vec![game.white_wins()], None, true);
-    game.white.broadcast(&dt)?.wait()?;
+    confirm(&context, game.white.broadcast(&dt)?, "refutation: refute")?;
     assert_paid(&context, &game.white_payout, game.pool())
 }
 
@@ -202,22 +221,22 @@ fn game_refutation_on_regtest(context: TestContext) -> anyhow::Result<()> {
 fn game_challenge_on_regtest(context: TestContext) -> anyhow::Result<()> {
     let game = new_game(&context)?;
     let challenge = game.challenge(START);
-    game.white.send(game.game_script(&challenge), game.stake)?.wait()?;
+    confirm(&context, game.white.send(game.game_script(&challenge), game.stake)?, "challenge: open")?;
 
     // Black's wallet adds the second stake and the fee.
     let start = game.state(START, Phase::Playing);
     let utxo = game_utxo(&context, &game, &challenge)?;
     let dt = game.draft(&challenge, utxo, &game.join_action(), vec![game.game_output(&start)], None, true);
-    game.black.broadcast(&dt)?.wait()?;
+    confirm(&context, game.black.broadcast(&dt)?, "challenge: Black joins")?;
 
     let after_e4 = game.state(AFTER_E4, Phase::Playing);
     let utxo = game_utxo(&context, &game, &start)?;
     let dt = game.draft(&start, utxo, &move_action("e2e4", false), vec![game.game_output(&after_e4)], None, true);
-    game.white.broadcast(&dt)?.wait()?;
+    confirm(&context, game.white.broadcast(&dt)?, "challenge: 1. e4")?;
 
     let utxo = game_utxo(&context, &game, &after_e4)?;
     let dt = game.draft(&after_e4, utxo, "Action::Resign(Color::Black)", vec![game.white_wins()], None, true);
-    game.black.broadcast(&dt)?.wait()?;
+    confirm(&context, game.black.broadcast(&dt)?, "challenge: Black resigns")?;
     assert_paid(&context, &game.white_payout, game.pool())
 }
 
@@ -226,12 +245,12 @@ fn game_challenge_on_regtest(context: TestContext) -> anyhow::Result<()> {
 fn game_canceled_challenge_on_regtest(context: TestContext) -> anyhow::Result<()> {
     let game = new_game(&context)?;
     let challenge = game.challenge(START);
-    game.white.send(game.game_script(&challenge), game.stake)?.wait()?;
+    confirm(&context, game.white.send(game.game_script(&challenge), game.stake)?, "canceled challenge: open")?;
 
     let utxo = game_utxo(&context, &game, &challenge)?;
     let refund = vec![game.output(game.white_payout.clone(), game.stake)];
     let dt = game.draft(&challenge, utxo, "Action::Cancel", refund, None, true);
-    game.white.broadcast(&dt)?.wait()?;
+    confirm(&context, game.white.broadcast(&dt)?, "canceled challenge: cancel")?;
     assert_paid(&context, &game.white_payout, game.stake)
 }
 
@@ -242,19 +261,20 @@ fn game_canceled_challenge_on_regtest(context: TestContext) -> anyhow::Result<()
 fn game_to_checkmate_on_regtest(context: TestContext) -> anyhow::Result<()> {
     let game = new_game(&context)?;
     let challenge = game.challenge(START);
-    game.white.send(game.game_script(&challenge), game.stake)?.wait()?;
+    confirm(&context, game.white.send(game.game_script(&challenge), game.stake)?, "checkmate game: open")?;
 
     let mut state = game.state(START, Phase::Playing);
     let utxo = game_utxo(&context, &game, &challenge)?;
     let dt = game.draft(&challenge, utxo, &game.join_action(), vec![game.game_output(&state)], None, true);
-    game.black.broadcast(&dt)?.wait()?;
+    confirm(&context, game.black.broadcast(&dt)?, "checkmate game: Black joins")?;
 
     for (ply, (uci, fen)) in MINIATURE.iter().enumerate() {
         let mover = if ply % 2 == 0 { &game.white } else { &game.black };
         let next = game.state(fen, Phase::Playing);
         let utxo = game_utxo(&context, &game, &state)?;
         let dt = game.draft(&state, utxo, &move_action(uci, false), vec![game.game_output(&next)], None, true);
-        mover.broadcast(&dt).map_err(|err| anyhow::anyhow!("move {} ({uci}): {err}", ply + 1))?.wait()?;
+        let receipt = mover.broadcast(&dt).map_err(|err| anyhow::anyhow!("move {} ({uci}): {err}", ply + 1))?;
+        confirm(&context, receipt, &format!("checkmate game: move {} ({uci})", ply + 1))?;
         state = next;
     }
 
@@ -262,6 +282,6 @@ fn game_to_checkmate_on_regtest(context: TestContext) -> anyhow::Result<()> {
     mine(&context, game.move_timeout)?;
     let utxo = game_utxo(&context, &game, &state)?;
     let dt = game.draft(&state, utxo, "Action::Timeout", vec![game.white_wins()], Some(game.move_timeout), true);
-    game.white.broadcast(&dt)?.wait()?;
+    confirm(&context, game.white.broadcast(&dt)?, "checkmate game: timeout")?;
     assert_paid(&context, &game.white_payout, game.pool())
 }
