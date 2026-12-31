@@ -163,5 +163,8 @@ key path.
 - **Threefold repetition.** The state deliberately avoids game history, so
   repetition can't be checked from the current state alone. It might work
   as a claim with evidence, or be left out.
+- **Playing off chain.** Players could exchange signed moves off chain and
+  use the chain only for disputes, narrowed to a single move by bisection
+  as in refereed delegation of computation (Canetti, Riva and Rothblum).
 - **Budget.** Each transaction checks one action, so per-spend cost should
   be like the single-move tests, but the covenant's own checks add to it.
