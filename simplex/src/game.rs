@@ -5,8 +5,8 @@
 use std::sync::{Mutex, PoisonError};
 
 use simplex::elements::{
-    AssetId, DraftTransaction, OutPoint, PartialInput, PartialOutput, Program, ProgramInput, Script, Sequence,
-    TestContext, UnitMode, Utxo, Wallet,
+    AssetId, DraftTransaction, ElementsNetwork, OutPoint, PartialInput, PartialOutput, Program, ProgramInput, Script,
+    Sequence, TestContext, UnitMode, Utxo, Wallet,
 };
 use simplex::simplicityhl::elements::hashes::sha256;
 use simplex::Outcome;
@@ -113,9 +113,9 @@ pub struct Game {
     /// A wallet belonging to neither player, which signs the spends that
     /// need no player's signature.
     pub stranger: Wallet,
-    /// The script `WHITE_PAYOUT` is the hash of.
+    /// The script `WHITE_PAYOUT` is the hash of: White's wallet address.
     pub white_payout: Script,
-    /// The script `BLACK_PAYOUT` is the hash of.
+    /// The script `BLACK_PAYOUT` is the hash of: Black's wallet address.
     pub black_payout: Script,
     /// The pool's asset.
     pub asset: AssetId,
@@ -125,6 +125,7 @@ pub struct Game {
     pub move_timeout: u16,
     /// `CLAIM_WINDOW`, in blocks.
     pub claim_window: u16,
+    network: ElementsNetwork,
     program: Program,
 }
 
@@ -167,17 +168,21 @@ fn compile_game(arguments: &[(&str, String)]) -> Program {
 }
 
 impl Game {
-    /// A game between two fresh wallets, staking 50,000 of the network's
-    /// policy asset each, with a 144-block move timeout and a 72-block
-    /// stalemate challenge window.
+    /// A game between fresh wallets, for unit tests.
     #[must_use]
     pub fn new(context: &TestContext<UnitMode>) -> Self {
-        let white = context.random_wallet();
-        let black = context.random_wallet();
-        let stranger = context.random_wallet();
-        let white_payout = Script::from(vec![0x51]);
-        let black_payout = Script::from(vec![0x52]);
-        let asset = context.get_network().policy_asset();
+        let (white, black, stranger) = (context.random_wallet(), context.random_wallet(), context.random_wallet());
+        Self::with_wallets(white, black, stranger, *context.get_network())
+    }
+
+    /// A game between `white` and `black`, each paid out to its wallet's
+    /// address, staking 50,000 of `network`'s policy asset each, with a
+    /// 144-block move timeout and a 72-block stalemate challenge window.
+    #[must_use]
+    pub fn with_wallets(white: Wallet, black: Wallet, stranger: Wallet, network: ElementsNetwork) -> Self {
+        let white_payout = white.get_address().script_pubkey();
+        let black_payout = black.get_address().script_pubkey();
+        let asset = network.policy_asset();
         let (stake, move_timeout, claim_window) = (50_000, 144, 72);
         let arguments = [
             ("WHITE_KEY", hex(&white.get_schnorr_public_key().serialize())),
@@ -200,6 +205,7 @@ impl Game {
             stake,
             move_timeout,
             claim_window,
+            network,
             program,
         }
     }
@@ -226,8 +232,14 @@ impl Game {
 
     /// The next game output, committing to `state` and holding the pool.
     #[must_use]
-    pub fn game_output(&self, context: &TestContext<UnitMode>, state: &GameState) -> PartialOutput {
-        self.output(self.program_at(state).get_script_pubkey(context.get_network()), self.pool())
+    pub fn game_output(&self, state: &GameState) -> PartialOutput {
+        self.output(self.game_script(state), self.pool())
+    }
+
+    /// The script of the game output committing to `state`.
+    #[must_use]
+    pub fn game_script(&self, state: &GameState) -> Script {
+        self.program_at(state).get_script_pubkey(&self.network)
     }
 
     /// The output paying the whole pool to White.
@@ -251,11 +263,54 @@ impl Game {
         ]
     }
 
-    /// Runs a spend of the game output committing to `state`, as the
-    /// transaction's first input, with `action` (an `Action` value) and
-    /// `outputs`, and with its sequence set to a relative lock of `age`
-    /// blocks. The `signer`'s signature over the transaction goes into
-    /// `SIGNATURE`; without one, the stranger signs.
+    /// A transaction spending `utxo`, the game output committing to
+    /// `state`, as its first input, with `action` (an `Action` value) and
+    /// `outputs`. With an `age`, the input's sequence is a relative lock of
+    /// that many blocks. If `signed`, the wallet that completes or runs the
+    /// transaction puts its signature into `SIGNATURE`; otherwise
+    /// `SIGNATURE` stays all zeros.
+    ///
+    /// # Panics
+    /// If the covenant doesn't compile.
+    #[must_use]
+    pub fn draft(
+        &self,
+        state: &GameState,
+        utxo: Utxo,
+        action: &str,
+        outputs: Vec<PartialOutput>,
+        age: Option<u16>,
+        signed: bool,
+    ) -> DraftTransaction {
+        let program = self.program_at(state);
+        let witness = ChessWitness::new(&program)
+            .unwrap_or_else(|err| panic!("the covenant should declare its witness types: {err}"))
+            .set("STATE", state.position.game_state())
+            .set("PHASE", state.phase.syntax())
+            .set("ACTION", action)
+            .set("SIGNATURE", hex(&[0; 64]))
+            .with_padding_chunks(GAME_PAD_CHUNKS);
+        let mut input = PartialInput::new(utxo);
+        if let Some(age) = age {
+            input = input.with_sequence(Sequence::from_height(age));
+        }
+
+        let mut dt = DraftTransaction::new();
+        dt.add_program_input(
+            input,
+            ProgramInput::new(Box::new(program), witness),
+            signed.then(|| ProgramSignature::new("SIGNATURE")),
+        );
+        for output in outputs {
+            dt.add_output(output);
+        }
+        dt
+    }
+
+    /// Runs a spend of the game output committing to `state`, without a
+    /// node, with its sequence set to a relative lock of `age` blocks. The
+    /// `signer`'s signature over the transaction goes into `SIGNATURE`;
+    /// without one, the stranger signs.
     ///
     /// # Errors
     /// If the test setup is broken, not if the program rejects the spend.
@@ -268,26 +323,8 @@ impl Game {
         age: u16,
         signer: Option<&Wallet>,
     ) -> anyhow::Result<Outcome> {
-        let program = self.program_at(state);
-        let script = program.get_script_pubkey(context.get_network());
-        let utxo = Utxo::explicit(OutPoint::default(), script, self.pool(), self.asset);
-        let witness = ChessWitness::new(&program)
-            .unwrap_or_else(|err| panic!("the covenant should declare its witness types: {err}"))
-            .set("STATE", state.position.game_state())
-            .set("PHASE", state.phase.syntax())
-            .set("ACTION", action)
-            .set("SIGNATURE", hex(&[0; 64]))
-            .with_padding_chunks(GAME_PAD_CHUNKS);
-
-        let mut dt = DraftTransaction::new();
-        dt.add_program_input(
-            PartialInput::new(utxo).with_sequence(Sequence::from_height(age)),
-            ProgramInput::new(Box::new(program), witness),
-            Some(ProgramSignature::new("SIGNATURE")),
-        );
-        for output in outputs {
-            dt.add_output(output);
-        }
+        let utxo = Utxo::explicit(OutPoint::default(), self.game_script(state), self.pool(), self.asset);
+        let dt = self.draft(state, utxo, action, outputs, Some(age), true);
         let outcome = context.run_in_signed_by(&dt, 0, signer.unwrap_or(&self.stranger));
         outcome.map_err(|err| anyhow::anyhow!("{err}"))
     }

@@ -18,7 +18,8 @@ Elements regtest node.
 | `simplex/src/fixtures.rs` | Reads the fixture files into witness values. |
 | `simplex/tests/rules.rs` | Unit tests that run every fixture without a node. |
 | `simplex/mutants.txt`, `simplex/tests/mutants.rs` | Mutation testing: small deliberate bugs in the contract, each of which the fixtures should catch. |
-| `simplex/src/game.rs`, `simplex/tests/game.rs` | Unit tests of the game covenant, each spending a game output in a transaction built in the test. |
+| `simplex/src/game.rs`, `simplex/tests/game.rs`, `game_unsigned.rs` | Unit tests of the game covenant, each spending a game output in a transaction built in the test. |
+| `simplex/tests/game_regtest.rs` | A short game played on a regtest node, each player broadcasting their own actions. |
 | `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node, for a selection of the fixtures. |
 | `notes/rules-design.md` | How the contract checks moves and stalemate claims. |
 | `notes/claim-and-rebut.md` | The claim-and-rebut pattern behind the stalemate claim, and where else it applies. |

@@ -170,15 +170,18 @@ key path.
   when it's signed by the wrong player, made in the wrong phase, committed
   to the wrong next state, paid to the wrong script or amount, or made
   before its timelock.
+- **A regtest test** (`simplex/tests/game_regtest.rs`): a game funded,
+  played (1. e4 e5 with a draw offer) and drawn on a regtest node, each
+  player signing and paying the fees for their own actions.
 - `halfmove_clock` in `GameState`, carried through unchanged.
 
 ## Not yet done
 
 - **Setup.** No code builds the joint funding transaction; the tests start
   from a game output that already exists.
-- **Spending on a node.** The covenant has only been run in unit tests,
-  not broadcast on a regtest node, so its budget, the memory limit and
-  fees haven't been checked there.
+- **The other endings on a node.** Only moves, a draw offer and its
+  acceptance have been broadcast; timeouts, resignation and stalemate
+  claims have run only in unit tests.
 - **The key path** (see the open questions).
 
 ## Open questions

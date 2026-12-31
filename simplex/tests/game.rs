@@ -32,7 +32,7 @@ fn game_moves(context: TestContext<UnitMode>) -> anyhow::Result<()> {
     let start = GameState::new(START, Phase::Playing);
     let after = GameState::new(AFTER_E4, Phase::Playing);
     let e4 = move_action("e2e4", false);
-    let next = || vec![game.game_output(&context, &after)];
+    let next = || vec![game.game_output(&after)];
 
     accepted(game.run(&context, &start, &e4, next(), 0, Some(&game.white)));
 
@@ -42,9 +42,9 @@ fn game_moves(context: TestContext<UnitMode>) -> anyhow::Result<()> {
     // An illegal move.
     rejected(game.run(&context, &start, &move_action("e2e5", false), next(), 0, Some(&game.white)));
     // The next game output commits to the wrong state, or holds too little.
-    let stale = vec![game.game_output(&context, &start)];
+    let stale = vec![game.game_output(&start)];
     rejected(game.run(&context, &start, &e4, stale, 0, Some(&game.white)));
-    let short = vec![game.output(game.program_at(&after).get_script_pubkey(context.get_network()), game.pool() - 1)];
+    let short = vec![game.output(game.game_script(&after), game.pool() - 1)];
     rejected(game.run(&context, &start, &e4, short, 0, Some(&game.white)));
     // The pool paid out instead.
     rejected(game.run(&context, &start, &e4, vec![game.white_wins()], 0, Some(&game.white)));
@@ -62,9 +62,9 @@ fn game_draws(context: TestContext<UnitMode>) -> anyhow::Result<()> {
 
     // A move with a draw offer leads to the offered phase.
     let offer = move_action("e2e4", true);
-    accepted(game.run(&context, &start, &offer, vec![game.game_output(&context, &offered)], 0, Some(&game.white)));
+    accepted(game.run(&context, &start, &offer, vec![game.game_output(&offered)], 0, Some(&game.white)));
     let not_offered = GameState::new(AFTER_E4, Phase::Playing);
-    rejected(game.run(&context, &start, &offer, vec![game.game_output(&context, &not_offered)], 0, Some(&game.white)));
+    rejected(game.run(&context, &start, &offer, vec![game.game_output(&not_offered)], 0, Some(&game.white)));
 
     // The player to move accepts, and the pool is split.
     accepted(game.run(&context, &offered, "Action::AcceptDraw", game.split(), 0, Some(&game.black)));
@@ -79,7 +79,7 @@ fn game_draws(context: TestContext<UnitMode>) -> anyhow::Result<()> {
         &context,
         &offered,
         &move_action("e7e5", false),
-        vec![game.game_output(&context, &after_e5)],
+        vec![game.game_output(&after_e5)],
         0,
         Some(&game.black),
     ));
@@ -127,14 +127,14 @@ fn game_stalemate_claims(context: TestContext<UnitMode>) -> anyhow::Result<()> {
     let position = GameState::new(STALEMATE, Phase::Playing);
     let claimed = GameState::new(STALEMATE, Phase::StalemateClaimed);
     let claim = "Action::ClaimStalemate";
-    accepted(game.run(&context, &position, claim, vec![game.game_output(&context, &claimed)], 0, Some(&game.black)));
-    rejected(game.run(&context, &position, claim, vec![game.game_output(&context, &claimed)], 0, Some(&game.white)));
-    rejected(game.run(&context, &position, claim, vec![game.game_output(&context, &position)], 0, Some(&game.black)));
+    accepted(game.run(&context, &position, claim, vec![game.game_output(&claimed)], 0, Some(&game.black)));
+    rejected(game.run(&context, &position, claim, vec![game.game_output(&claimed)], 0, Some(&game.white)));
+    rejected(game.run(&context, &position, claim, vec![game.game_output(&position)], 0, Some(&game.black)));
 
     // A player in check can't claim stalemate.
     let in_check = GameState::new(IN_CHECK, Phase::Playing);
     let in_check_claimed = GameState::new(IN_CHECK, Phase::StalemateClaimed);
-    rejected(game.run(&context, &in_check, claim, vec![game.game_output(&context, &in_check_claimed)], 0, Some(&game.black)));
+    rejected(game.run(&context, &in_check, claim, vec![game.game_output(&in_check_claimed)], 0, Some(&game.black)));
 
     // An unrefuted claim splits the pool once its window has passed.
     let finalize = "Action::FinalizeStalemate";
