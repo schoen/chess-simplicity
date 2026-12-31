@@ -8,6 +8,31 @@ use simplex::elements::{Script, TestContext, Utxo};
 const AFTER_E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
 /// After 1. e4 e5.
 const AFTER_E5: &str = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 1";
+/// A whole game, with an en passant capture, a capture that promotes,
+/// castling, and checkmate: each move and the position after it, as the
+/// covenant commits to it (an en passant target after every two-square
+/// push, and the halfmove clock carried unchanged).
+const MINIATURE: &[(&str, &str)] = &[
+    ("e2e4", "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"), // e4
+    ("a7a6", "rnbqkbnr/1ppppppp/p7/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"), // a6
+    ("e4e5", "rnbqkbnr/1ppppppp/p7/4P3/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"), // e5
+    ("d7d5", "rnbqkbnr/1pp1pppp/p7/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 1"), // d5
+    ("e5d6", "rnbqkbnr/1pp1pppp/p2P4/8/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"), // exd6
+    ("g8f6", "rnbqkb1r/1pp1pppp/p2P1n2/8/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"), // Nf6
+    ("d6c7", "rnbqkb1r/1pP1pppp/p4n2/8/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"), // dxc7
+    ("d8d6", "rnb1kb1r/1pP1pppp/p2q1n2/8/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"), // Qd6
+    ("c7b8q", "rQb1kb1r/1p2pppp/p2q1n2/8/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"), // cxb8=Q
+    ("a8b8", "1rb1kb1r/1p2pppp/p2q1n2/8/8/8/PPPP1PPP/RNBQKBNR w KQk - 0 1"), // Rxb8
+    ("g1f3", "1rb1kb1r/1p2pppp/p2q1n2/8/8/5N2/PPPP1PPP/RNBQKB1R b KQk - 0 1"), // Nf3
+    ("c8g4", "1r2kb1r/1p2pppp/p2q1n2/8/6b1/5N2/PPPP1PPP/RNBQKB1R w KQk - 0 1"), // Bg4
+    ("f1c4", "1r2kb1r/1p2pppp/p2q1n2/8/2B3b1/5N2/PPPP1PPP/RNBQK2R b KQk - 0 1"), // Bc4
+    ("h7h6", "1r2kb1r/1p2ppp1/p2q1n1p/8/2B3b1/5N2/PPPP1PPP/RNBQK2R w KQk - 0 1"), // h6
+    ("e1g1", "1r2kb1r/1p2ppp1/p2q1n1p/8/2B3b1/5N2/PPPP1PPP/RNBQ1RK1 b k - 0 1"), // O-O
+    ("h8g8", "1r2kbr1/1p2ppp1/p2q1n1p/8/2B3b1/5N2/PPPP1PPP/RNBQ1RK1 w - - 0 1"), // Rg8
+    ("f3e5", "1r2kbr1/1p2ppp1/p2q1n1p/4N3/2B3b1/8/PPPP1PPP/RNBQ1RK1 b - - 0 1"), // Ne5
+    ("b8d8", "3rkbr1/1p2ppp1/p2q1n1p/4N3/2B3b1/8/PPPP1PPP/RNBQ1RK1 w - - 0 1"), // Rd8
+    ("c4f7", "3rkbr1/1p2pBp1/p2q1n1p/4N3/6b1/8/PPPP1PPP/RNBQ1RK1 b - - 0 1"), // Bxf7#
+];
 /// Black to move and stalemated.
 const STALEMATE: &str = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1";
 /// Black to move, not in check, with legal moves (h8g8 and h8h7).
@@ -208,4 +233,35 @@ fn game_canceled_challenge_on_regtest(context: TestContext) -> anyhow::Result<()
     let dt = game.draft(&challenge, utxo, "Action::Cancel", refund, None, true);
     game.white.broadcast(&dt)?.wait()?;
     assert_paid(&context, &game.white_payout, game.stake)
+}
+
+/// A whole game: White opens a challenge, Black joins, they play the
+/// MINIATURE, ending in checkmate, and once Black's move timeout has passed,
+/// White takes the pool.
+#[simplex::test]
+fn game_to_checkmate_on_regtest(context: TestContext) -> anyhow::Result<()> {
+    let game = new_game(&context)?;
+    let challenge = game.challenge(START);
+    game.white.send(game.game_script(&challenge), game.stake)?.wait()?;
+
+    let mut state = game.state(START, Phase::Playing);
+    let utxo = game_utxo(&context, &game, &challenge)?;
+    let dt = game.draft(&challenge, utxo, &game.join_action(), vec![game.game_output(&state)], None, true);
+    game.black.broadcast(&dt)?.wait()?;
+
+    for (ply, (uci, fen)) in MINIATURE.iter().enumerate() {
+        let mover = if ply % 2 == 0 { &game.white } else { &game.black };
+        let next = game.state(fen, Phase::Playing);
+        let utxo = game_utxo(&context, &game, &state)?;
+        let dt = game.draft(&state, utxo, &move_action(uci, false), vec![game.game_output(&next)], None, true);
+        mover.broadcast(&dt).map_err(|err| anyhow::anyhow!("move {} ({uci}): {err}", ply + 1))?.wait()?;
+        state = next;
+    }
+
+    // Black is mated and can't move, so Black's time runs out.
+    mine(&context, game.move_timeout)?;
+    let utxo = game_utxo(&context, &game, &state)?;
+    let dt = game.draft(&state, utxo, "Action::Timeout", vec![game.white_wins()], Some(game.move_timeout), true);
+    game.white.broadcast(&dt)?.wait()?;
+    assert_paid(&context, &game.white_payout, game.pool())
 }

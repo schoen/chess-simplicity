@@ -190,7 +190,10 @@ key path.
   kind of ending on a regtest node: an agreed draw after 1. e4 e5,
   resignation, a timeout (which the node refuses until the move timeout
   has passed), an unrefuted stalemate claim, and a refuted one, plus a game
-  started from an open challenge and a canceled challenge. Each
+  started from an open challenge and a canceled challenge. One test plays a
+  whole game from an open challenge to checkmate, including an en passant
+  capture, a capture that promotes and castling, and then collects the
+  pool by timeout. Each
   player signs and pays the fees for their own actions.
 - `halfmove_clock` in `GameState`, carried through unchanged.
 
