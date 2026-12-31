@@ -16,14 +16,15 @@ the questions in the last section haven't been decided.
 
 ## Lifecycle
 
-1. **Setup.** Each player deposits a matching amount with a `DepositAnte`
-   action, which also reveals that player's public key in a witness field.
-   The deposits end up in a single UTXO holding the whole prize pool. Play
-   begins once two different players have deposited.
+1. **Setup.** The players agree on the game's parameters (below) and both
+   sign one funding transaction, which pays each player's stake into a
+   single output: the game UTXO, holding the prize pool and committing to
+   the starting position. Each player checks that output's address before
+   signing their own input, so the covenant itself doesn't need a setup
+   phase, much as a Lightning channel opens.
 2. **Play.** Each transaction spends the game UTXO and creates the next
-   one, carrying the updated state. A `Move` must be signed by the key of
-   the player whose turn it is, and must arrive before the current
-   deadline.
+   one, committing to the updated state. A `Move` must be signed by the key
+   of the player whose turn it is.
 3. **Ending.** One of the endings below releases the pool.
 
 The game UTXO has two kinds of spending path:
@@ -49,19 +50,54 @@ keep the opponent's moves from confirming until the opponent's time ran
 out. So during play, only the player to move may spend the game UTXO,
 except for actions that end the game, which can't be repeated.
 
-For the same reason, the deadline for the player to move is stored in the
-state as an absolute block height. A relative timelock restarts with every
-spend, so any action that spends the UTXO without passing the turn would
-otherwise reset the player's own clock.
+Every action that doesn't end the game passes the turn: a draw offer
+travels with a move, and a stalemate claim starts the opponent's window to
+refute it. So a relative timelock on the game UTXO, which restarts whenever
+the UTXO is spent, measures exactly the time since the current turn began.
+A Simplicity program can't read the current block height; it can only
+require that the coin it spends is old enough. So a timeout can become
+valid after the deadline, but a move can't be required to come before it.
+Once a player's time has run out, a late move and a timeout claim are both
+valid, and whichever confirms first decides the game.
+
+### State and parameters
+
+Values fixed for the whole game are compiled into the program as
+parameters, so each game has its own program and address:
+
+- each player's public key, which signs that player's actions;
+- each player's payout script, as a hash of its `scriptPubKey`;
+- the pool's asset and each player's stake;
+- the move timeout and the stalemate challenge window, in blocks.
+
+The values that change are the game state: the board, the side to move,
+castling rights, the en passant target, the halfmove clock, and a phase
+(playing, draw offered, or stalemate claimed). The game UTXO's taproot tree
+holds the program as one leaf and a hidden TapData leaf containing the
+hash of the state, under an unspendable internal key. A spend supplies the
+state in its witness; the program checks it against the spent output's
+address, applies the action, and requires the next game output's address
+to commit to the new state.
+
+Because payouts go to fixed scripts in fixed amounts, a signature matters
+only for actions that express a player's choice: moving, offering or
+accepting a draw, resigning, and claiming stalemate. Anyone may submit a
+timeout, a refutation, or the end of an unrefuted stalemate claim, since
+the money can only go where the rules send it.
+
+The game UTXO must be the transaction's first input, and the covenant
+constrains the first outputs: the next game UTXO, or the payouts. Whoever
+submits a transaction adds another input to pay its fee and may take
+change from it.
 
 ## Endings
 
 | Ending | How | Payout |
 | --- | --- | --- |
-| Checkmate | The mated player can't move, and the move timeout expires | Opponent takes the pool |
-| Abandonment | The player to move doesn't move in time | Opponent takes the pool |
-| Stalemate | `ClaimStalemate` by the player to move, unrefuted | Pool split in half |
-| Refuted stalemate claim | The opponent shows a legal move for the claimant | Claimant forfeits; the opponent takes the pool |
+| Checkmate | The mated player can't move, and anyone submits `Timeout` after the move timeout | Opponent takes the pool |
+| Abandonment | The player to move doesn't move in time, and anyone submits `Timeout` | Opponent takes the pool |
+| Stalemate | `ClaimStalemate` by the player to move, then anyone submits `FinalizeStalemate` after the window | Pool split in half |
+| Refuted stalemate claim | Anyone submits `RefuteStalemate` with a legal move for the claimant | Claimant forfeits; the opponent takes the pool |
 | Agreed draw | `AcceptDraw` by the player to move, while the opponent's offer stands | Pool split in half |
 | Resignation | `Resign` by either player, at any time | Opponent takes the pool |
 | Any agreement | Both players sign through the key path | Whatever they sign |
@@ -121,42 +157,38 @@ key path.
 
 ## What exists in the code
 
-- `is_legal_move`, `apply_move_step` and the `GameState` representation,
-  including castling rights and the en passant target.
-- `is_valid_stalemate_claim` and `refutes_stalemate_claim`.
-- The `GameAction` enum: `Move`, `ClaimStalemate`, `OfferDraw`,
-  `AcceptDraw` and `Resign`. Nothing dispatches on it yet. Under this
-  design, `OfferDraw` becomes a flag on `Move` instead of a separate
-  action, and the enum also needs `DepositAnte`, the refutation, and the
-  timeout claim.
+- **The rules** (`chess.simf`): `is_legal_move`, `apply_move_step` and the
+  `GameState` representation, including castling rights and the en passant
+  target; `is_valid_stalemate_claim` and `refutes_stalemate_claim`.
+- **The covenant** (`covenant.simf`): the state commitment, the parameters
+  above, and all seven actions: `Move` (with its draw-offer flag),
+  `AcceptDraw`, `Resign`, `Timeout`, `ClaimStalemate`, `RefuteStalemate`
+  and `FinalizeStalemate`. `simplex/regenerate.sh` combines it with the
+  rules into `simplex/simf/game.simf`.
+- **Unit tests** (`simplex/tests/game.rs`) that run each action in a
+  transaction built in the test, accepted when it's valid and rejected
+  when it's signed by the wrong player, made in the wrong phase, committed
+  to the wrong next state, paid to the wrong script or amount, or made
+  before its timelock.
 - `halfmove_clock` in `GameState`, carried through unchanged.
 
-## Needed before a prize pool
+## Not yet done
 
-1. **Binding actions to keys.** `is_legal_move` checks whose turn it is,
-   not who signed. The covenant has to check the mover's signature against
-   the key revealed at setup.
-2. **A timeout path**, so that a player who stops moving, whether
-   checkmated or absent, can't lock the pool forever. The same timelock
-   mechanism serves the stalemate challenge window.
-3. **Carrying state between transactions** (see the open questions).
+- **Setup.** No code builds the joint funding transaction; the tests start
+  from a game output that already exists.
+- **Spending on a node.** The covenant has only been run in unit tests,
+  not broadcast on a regtest node, so its budget, the memory limit and
+  fees haven't been checked there.
+- **The key path** (see the open questions).
 
 ## Open questions
 
-- **Carrying state between transactions.** The next output presumably
-  commits to the new `GameState` (for example, through its script or a
-  hash the next witness must match), but this hasn't been designed.
-- **Who may refute a stalemate claim.** The claimant's opponent has the
-  incentive, but the rule could allow anyone.
 - **Timeout lengths** for ordinary moves and for challenge windows, and
   whether they differ. Every ending depends on them being long enough that
   an honest player won't miss a move or a refutation because of an outage.
-- **Setup and the aggregate key.** The internal key has to aggregate both
-  players' keys, which are only known once both have deposited. How the
-  deposits move into a game UTXO with that key hasn't been designed. If
-  the key path is left out, the internal key can be an unspendable one.
-- **Fees.** "Half of the remaining pool" leaves room for fees paid during
-  the game; who pays them is undecided.
+- **The key path.** The internal key is unspendable for now. Adding the
+  key path means computing a MuSig2 aggregate of both players' keys at
+  setup, which the joint funding transaction makes possible.
 - **The 50-move rule.** `halfmove_clock` would need to be maintained and a
   claim action added. Without it, a player who is ahead can refuse every
   draw offer in a position neither side can win.

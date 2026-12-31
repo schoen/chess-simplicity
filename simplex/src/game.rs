@@ -1,0 +1,319 @@
+//! The game covenant (`simf/game.simf`): its parameters, the state
+//! commitment of a game output, and transactions that spend a game output,
+//! for the unit tests in `tests/game.rs`.
+
+use std::sync::{Mutex, PoisonError};
+
+use simplex::elements::{
+    AssetId, DraftTransaction, OutPoint, PartialInput, PartialOutput, Program, ProgramInput, Script, Sequence,
+    TestContext, UnitMode, Utxo, Wallet,
+};
+use simplex::simplicityhl::elements::hashes::sha256;
+use simplex::Outcome;
+use simplex::simplicityhl::ast::ElementsJetHinter;
+use simplex::simplicityhl::{Arguments, TemplateAst, UnresolvedValues, UnstableFeatures};
+use simplex::transaction::ProgramSignature;
+
+use crate::fixtures::Position;
+use crate::witness::ChessWitness;
+
+/// The game covenant, with budget padding.
+pub const GAME_SOURCE: &str = include_str!("../simf/game.simf");
+
+/// `GAME_PAD_CHUNKS` in `regenerate.sh`.
+pub const GAME_PAD_CHUNKS: usize = 2;
+
+/// The standard starting position.
+pub const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// The covenant's `Phase`: what the player to move may do besides moving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// An ordinary turn.
+    Playing,
+    /// The player who just moved offered a draw.
+    DrawOffered,
+    /// The player to move claimed stalemate.
+    StalemateClaimed,
+}
+
+impl Phase {
+    fn byte(self) -> u8 {
+        match self {
+            Phase::Playing => 0,
+            Phase::DrawOffered => 1,
+            Phase::StalemateClaimed => 2,
+        }
+    }
+
+    fn syntax(self) -> &'static str {
+        match self {
+            Phase::Playing => "Phase::Playing",
+            Phase::DrawOffered => "Phase::DrawOffered",
+            Phase::StalemateClaimed => "Phase::StalemateClaimed",
+        }
+    }
+}
+
+/// A position and phase: what a game output commits to.
+#[derive(Clone, Debug)]
+pub struct GameState {
+    /// The position.
+    pub position: Position,
+    /// The phase.
+    pub phase: Phase,
+}
+
+impl GameState {
+    /// The position in `fen`, in `phase`.
+    ///
+    /// # Panics
+    /// If the FEN is malformed.
+    #[must_use]
+    pub fn new(fen: &str, phase: Phase) -> Self {
+        let position = Position::parse(fen).unwrap_or_else(|err| panic!("{err}"));
+        Self { position, phase }
+    }
+
+    /// The hash a game output commits to, as `state_hash` in
+    /// `covenant.simf` computes it.
+    #[must_use]
+    pub fn hash(&self) -> [u8; 32] {
+        let p = &self.position;
+        let mut bytes = vec![0u8; 64];
+        for &((rank, file), color, kind) in &p.pieces {
+            let ordinal = match kind {
+                "Pawn" => 0,
+                "Knight" => 1,
+                "Bishop" => 2,
+                "Rook" => 3,
+                "Queen" => 4,
+                "King" => 5,
+                _ => unreachable!("Position only holds the six piece types"),
+            };
+            let base = if color == "White" { 1 } else { 9 };
+            bytes[usize::from(rank) * 8 + usize::from(file)] = base + ordinal;
+        }
+        bytes.push(u8::from(p.side_to_move == "Black"));
+        bytes.extend([p.rights.0, p.rights.1, p.rights.2, p.rights.3].map(u8::from));
+        let (rank, file) = p.en_passant.unwrap_or((0, 0));
+        bytes.extend([u8::from(p.en_passant.is_some()), rank, file]);
+        bytes.push(p.halfmove_clock);
+        bytes.push(self.phase.byte());
+        sha256::Hash::hash(&bytes).to_byte_array()
+    }
+}
+
+/// The per-game parameters, and the players' wallets.
+pub struct Game {
+    /// White's wallet, whose key is `WHITE_KEY`.
+    pub white: Wallet,
+    /// Black's wallet, whose key is `BLACK_KEY`.
+    pub black: Wallet,
+    /// A wallet belonging to neither player, which signs the spends that
+    /// need no player's signature.
+    pub stranger: Wallet,
+    /// The script `WHITE_PAYOUT` is the hash of.
+    pub white_payout: Script,
+    /// The script `BLACK_PAYOUT` is the hash of.
+    pub black_payout: Script,
+    /// The pool's asset.
+    pub asset: AssetId,
+    /// Each player's stake.
+    pub stake: u64,
+    /// `MOVE_TIMEOUT`, in blocks.
+    pub move_timeout: u16,
+    /// `CLAIM_WINDOW`, in blocks.
+    pub claim_window: u16,
+    program: Program,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let digits: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("0x{digits}")
+}
+
+fn script_hash(script: &Script) -> [u8; 32] {
+    sha256::Hash::hash(script.as_bytes()).to_byte_array()
+}
+
+/// Compiles the covenant with `arguments`, once per process for each set of
+/// arguments.
+fn compile_game(arguments: &[(&str, String)]) -> Program {
+    static COMPILED: Mutex<Vec<(String, Program)>> = Mutex::new(Vec::new());
+
+    let key = format!("{arguments:?}");
+    let mut compiled = COMPILED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, program)) = compiled.iter().find(|(k, _)| *k == key) {
+        return program.clone();
+    }
+    // The parameters' types come from the uninstantiated program, since
+    // compiling it needs the arguments.
+    let template = TemplateAst::new_with_unstable(GAME_SOURCE, &UnstableFeatures::all(), Box::new(ElementsJetHinter::new()))
+        .unwrap_or_else(|err| panic!("the covenant should parse:\n{}", err.render_to_string()));
+    let parameters = template.parameters();
+    let map: std::collections::HashMap<&str, &String> = arguments.iter().map(|(k, v)| (*k, v)).collect();
+    let json = serde_json::to_string(&map).expect("a map of strings serializes");
+    let unresolved: UnresolvedValues = serde_json::from_str(&json).expect("arguments should parse");
+    let resolved: Arguments = unresolved
+        .resolve(parameters)
+        .unwrap_or_else(|err| panic!("arguments should match the covenant's parameters: {err}"));
+    let program = Program::new(GAME_SOURCE, resolved);
+    if let Err(err) = program.load() {
+        panic!("the covenant should compile: {err}");
+    }
+    compiled.push((key, program.clone()));
+    program
+}
+
+impl Game {
+    /// A game between two fresh wallets, staking 50,000 of the network's
+    /// policy asset each, with a 144-block move timeout and a 72-block
+    /// stalemate challenge window.
+    #[must_use]
+    pub fn new(context: &TestContext<UnitMode>) -> Self {
+        let white = context.random_wallet();
+        let black = context.random_wallet();
+        let stranger = context.random_wallet();
+        let white_payout = Script::from(vec![0x51]);
+        let black_payout = Script::from(vec![0x52]);
+        let asset = context.get_network().policy_asset();
+        let (stake, move_timeout, claim_window) = (50_000, 144, 72);
+        let arguments = [
+            ("WHITE_KEY", hex(&white.get_schnorr_public_key().serialize())),
+            ("BLACK_KEY", hex(&black.get_schnorr_public_key().serialize())),
+            ("WHITE_PAYOUT", hex(&script_hash(&white_payout))),
+            ("BLACK_PAYOUT", hex(&script_hash(&black_payout))),
+            ("POOL_ASSET", hex(&asset.to_byte_array())),
+            ("STAKE", stake.to_string()),
+            ("MOVE_TIMEOUT", move_timeout.to_string()),
+            ("CLAIM_WINDOW", claim_window.to_string()),
+        ];
+        let program = compile_game(&arguments);
+        Self {
+            white,
+            black,
+            stranger,
+            white_payout,
+            black_payout,
+            asset,
+            stake,
+            move_timeout,
+            claim_window,
+            program,
+        }
+    }
+
+    /// The pool: both stakes.
+    #[must_use]
+    pub fn pool(&self) -> u64 {
+        2 * self.stake
+    }
+
+    /// The covenant committing to `state`, whose address is the game output's.
+    #[must_use]
+    pub fn program_at(&self, state: &GameState) -> Program {
+        let mut program = self.program.clone().with_storage_capacity(1);
+        program.set_storage_at(0, state.hash().to_vec());
+        program
+    }
+
+    /// An output paying `amount` of the pool asset to `script`.
+    #[must_use]
+    pub fn output(&self, script: Script, amount: u64) -> PartialOutput {
+        PartialOutput::new(script, amount, self.asset)
+    }
+
+    /// The next game output, committing to `state` and holding the pool.
+    #[must_use]
+    pub fn game_output(&self, context: &TestContext<UnitMode>, state: &GameState) -> PartialOutput {
+        self.output(self.program_at(state).get_script_pubkey(context.get_network()), self.pool())
+    }
+
+    /// The output paying the whole pool to White.
+    #[must_use]
+    pub fn white_wins(&self) -> PartialOutput {
+        self.output(self.white_payout.clone(), self.pool())
+    }
+
+    /// The output paying the whole pool to Black.
+    #[must_use]
+    pub fn black_wins(&self) -> PartialOutput {
+        self.output(self.black_payout.clone(), self.pool())
+    }
+
+    /// The two outputs splitting the pool.
+    #[must_use]
+    pub fn split(&self) -> Vec<PartialOutput> {
+        vec![
+            self.output(self.white_payout.clone(), self.stake),
+            self.output(self.black_payout.clone(), self.stake),
+        ]
+    }
+
+    /// Runs a spend of the game output committing to `state`, as the
+    /// transaction's first input, with `action` (an `Action` value) and
+    /// `outputs`, and with its sequence set to a relative lock of `age`
+    /// blocks. The `signer`'s signature over the transaction goes into
+    /// `SIGNATURE`; without one, the stranger signs.
+    ///
+    /// # Errors
+    /// If the test setup is broken, not if the program rejects the spend.
+    pub fn run(
+        &self,
+        context: &TestContext<UnitMode>,
+        state: &GameState,
+        action: &str,
+        outputs: Vec<PartialOutput>,
+        age: u16,
+        signer: Option<&Wallet>,
+    ) -> anyhow::Result<Outcome> {
+        let program = self.program_at(state);
+        let script = program.get_script_pubkey(context.get_network());
+        let utxo = Utxo::explicit(OutPoint::default(), script, self.pool(), self.asset);
+        let witness = ChessWitness::new(&program)
+            .unwrap_or_else(|err| panic!("the covenant should declare its witness types: {err}"))
+            .set("STATE", state.position.game_state())
+            .set("PHASE", state.phase.syntax())
+            .set("ACTION", action)
+            .set("SIGNATURE", hex(&[0; 64]))
+            .with_padding_chunks(GAME_PAD_CHUNKS);
+
+        let mut dt = DraftTransaction::new();
+        dt.add_program_input(
+            PartialInput::new(utxo).with_sequence(Sequence::from_height(age)),
+            ProgramInput::new(Box::new(program), witness),
+            Some(ProgramSignature::new("SIGNATURE")),
+        );
+        for output in outputs {
+            dt.add_output(output);
+        }
+        let outcome = context.run_in_signed_by(&dt, 0, signer.unwrap_or(&self.stranger));
+        outcome.map_err(|err| anyhow::anyhow!("{err}"))
+    }
+}
+
+/// An `Action::Move` value from a UCI move.
+///
+/// # Panics
+/// If the move is malformed.
+#[must_use]
+pub fn move_action(uci: &str, offers_draw: bool) -> String {
+    let (from, to, promotion) = crate::fixtures::parse_uci(uci).unwrap_or_else(|err| panic!("{err}"));
+    format!("Action::Move({}, {})", move_fields(from, to, promotion), offers_draw)
+}
+
+/// An `Action::RefuteStalemate` value from a UCI move.
+///
+/// # Panics
+/// If the move is malformed.
+#[must_use]
+pub fn refute_action(uci: &str) -> String {
+    let (from, to, promotion) = crate::fixtures::parse_uci(uci).unwrap_or_else(|err| panic!("{err}"));
+    format!("Action::RefuteStalemate({})", move_fields(from, to, promotion))
+}
+
+fn move_fields(from: (u8, u8), to: (u8, u8), promotion: Option<&str>) -> String {
+    let promotion = promotion.map_or_else(|| "None".to_string(), |p| format!("Some(PieceType::{p})"));
+    format!("({}, {}), ({}, {}), {promotion}", from.0, from.1, to.0, to.1)
+}

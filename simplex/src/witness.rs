@@ -44,13 +44,20 @@ impl ChessWitness {
     /// split into chunks. Both constants must match the ones `regenerate.sh`
     /// used to generate the program this witness is built against.
     #[must_use]
-    pub fn with_budget_padding(mut self) -> Self {
-        const PAD_CHUNKS: usize = 8;
+    pub fn with_budget_padding(self) -> Self {
+        self.with_padding_chunks(8)
+    }
+
+    /// Like [`Self::with_budget_padding`], with `chunks` chunks, for a program
+    /// generated with that many, such as the game covenant (`GAME_PAD_CHUNKS`
+    /// in `regenerate.sh`).
+    #[must_use]
+    pub fn with_padding_chunks(mut self, chunks: usize) -> Self {
         const PAD_CHUNK_LEN: usize = 1024;
         // Each chunk needs a different value. Identical witness nodes are
         // shared, so equal chunks would be serialized only once and buy
         // budget only once.
-        for i in 0..PAD_CHUNKS {
+        for i in 0..chunks {
             let value = format!("0x{i:064x}");
             let array = format!("[{}]", vec![value; PAD_CHUNK_LEN].join(", "));
             self = self.set(&format!("BUDGET_PAD_{i}"), array);

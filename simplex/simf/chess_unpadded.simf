@@ -1431,28 +1431,6 @@ fn refutes_stalemate_claim(state: GameState, from: Coord, to: Coord, promotion: 
     is_legal_move(state, from, to, promotion)
 }
 
-// ---------------------------------------------------------------------------
-// The shape of what a player can submit on their turn -- the canonical
-// SimplicityHL "witness picks one of several predefined actions" idiom.
-//
-// Only `Move` and `ClaimStalemate` have chess-rules content to validate
-// here (`is_legal_move` and `is_valid_stalemate_claim`/
-// `refutes_stalemate_claim`, respectively). `OfferDraw`, `AcceptDraw`, and
-// `Resign` deliberately get NO validity function of their own: offering,
-// accepting, or resigning isn't more or less "legal" in the rules-of-chess
-// sense the way a move is. Whether one is ALLOWED at a given moment (is
-// there actually a pending offer to accept? is it this player's turn to
-// act at all?) is state-machine bookkeeping that belongs in the covenant,
-// not a chess rule to encode here -- inventing one would be solving a
-// problem that doesn't exist at this layer.
-enum GameAction {
-    Move(Coord, Coord, Option<PieceType>),
-    ClaimStalemate,
-    OfferDraw,
-    AcceptDraw,
-    Resign,
-}
-
 // The Simplex-facing entry point: a `GameState` plus a bounded sequence of
 // moves to apply to it in order, each checked for legality via
 // `apply_move_step`. A single-move legality test is just a length-1 list.

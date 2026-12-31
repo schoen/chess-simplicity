@@ -198,16 +198,27 @@ fn case_lines<'a>(text: &'a str, file: &'a str) -> impl Iterator<Item = (usize, 
 }
 
 /// A position read from FEN.
-struct Position {
-    pieces: Vec<((u8, u8), &'static str, &'static str)>,
-    side_to_move: &'static str,
-    rights: (bool, bool, bool, bool),
-    en_passant: Option<(u8, u8)>,
-    halfmove_clock: u8,
+#[derive(Clone, Debug)]
+pub struct Position {
+    /// Each piece: `((rank, file), color, piece type)`, such as
+    /// `((0, 4), "White", "King")`.
+    pub pieces: Vec<((u8, u8), &'static str, &'static str)>,
+    /// `White` or `Black`.
+    pub side_to_move: &'static str,
+    /// White kingside, white queenside, black kingside, black queenside.
+    pub rights: (bool, bool, bool, bool),
+    /// The en passant target square, `(rank, file)`.
+    pub en_passant: Option<(u8, u8)>,
+    /// The halfmove clock.
+    pub halfmove_clock: u8,
 }
 
 impl Position {
-    fn parse(fen: &str) -> Result<Self, String> {
+    /// Reads a position from FEN.
+    ///
+    /// # Errors
+    /// If the FEN is malformed.
+    pub fn parse(fen: &str) -> Result<Self, String> {
         let fields: Vec<&str> = fen.split_whitespace().collect();
         let [placement, side, castling, en_passant, halfmove, _fullmove] = fields[..] else {
             return Err(format!("FEN needs 6 fields: {fen}"));
@@ -268,11 +279,15 @@ impl Position {
         })
     }
 
-    fn board(&self) -> String {
+    /// The `Board` witness value.
+    #[must_use]
+    pub fn board(&self) -> String {
         custom_board(&self.pieces)
     }
 
-    fn game_state(&self) -> String {
+    /// The `GameState` witness value.
+    #[must_use]
+    pub fn game_state(&self) -> String {
         game_state(&self.board(), self.side_to_move, self.rights, self.en_passant, self.halfmove_clock)
     }
 }
@@ -305,8 +320,13 @@ fn parse_square(text: &str) -> Result<(u8, u8), String> {
     }
 }
 
-/// A move in UCI notation, whose squares may also be raw `(rank,file)` pairs.
-fn parse_move(text: &str) -> Result<String, String> {
+/// A move in UCI notation, whose squares may also be raw `(rank,file)`
+/// pairs, as `(from, to, promotion)`, with the promotion as a `PieceType`
+/// variant name.
+///
+/// # Errors
+/// If the move is malformed.
+pub fn parse_uci(text: &str) -> Result<((u8, u8), (u8, u8), Option<&'static str>), String> {
     let split = |t: &str| -> Option<usize> {
         if t.starts_with('(') {
             t.find(')').map(|i| i + 1)
@@ -323,5 +343,11 @@ fn parse_move(text: &str) -> Result<String, String> {
         p if p.len() == 1 => Some(piece_type(p.chars().next().unwrap_or(' ')).ok_or(format!("bad promotion: {text}"))?),
         _ => return Err(format!("bad move: {text}")),
     };
-    Ok(mv(parse_square(from)?, parse_square(to)?, promotion))
+    Ok((parse_square(from)?, parse_square(to)?, promotion))
+}
+
+/// A move in UCI notation as a `Move` witness value.
+fn parse_move(text: &str) -> Result<String, String> {
+    let (from, to, promotion) = parse_uci(text)?;
+    Ok(mv(from, to, promotion))
 }

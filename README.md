@@ -8,15 +8,17 @@ Elements regtest node.
 
 | Path | Contents |
 | --- | --- |
-| `chess.simf` | The contract, maintained by hand. Its own `main()` is a small internal test. |
+| `chess.simf` | The rules, maintained by hand. Its own `main()` is a small internal test. |
+| `covenant.simf` | The game covenant, which `regenerate.sh` combines with the rules into `simplex/simf/game.simf`. |
 | `simplex/` | Simplex project with the integration tests. |
-| `simplex/regenerate.sh` | Derives `simplex/simf/chess.simf` (move sequences) and `simplex/simf/chess_stalemate.simf` (stalemate claims) from `chess.simf`, adding witness-driven `main()` functions and budget padding, plus `_unpadded` variants used only to measure cost. Run it after changing `chess.simf`. |
+| `simplex/regenerate.sh` | Derives `simplex/simf/chess.simf` (move sequences), `simplex/simf/chess_stalemate.simf` (stalemate claims) and `simplex/simf/game.simf` (the covenant) from `chess.simf` and `covenant.simf`, adding `main()` functions and budget padding, plus `_unpadded` variants used only to measure cost. Run it after changing either file. |
 | `simplex/src/programs.rs` | Compiles the generated programs and spends them on the test network. |
 | `simplex/src/cost.rs` | Measures each test fixture's cost, as described in [Measuring cost](#measuring-cost). |
 | `simplex/fixtures/` | Rules test cases in FEN and UCI notation: `moves.txt` and `stalemate.txt` are written by hand, and `generate.py` writes `generated.txt` from standard move-generator test positions. `check.py` checks every case with python-chess. |
 | `simplex/src/fixtures.rs` | Reads the fixture files into witness values. |
 | `simplex/tests/rules.rs` | Unit tests that run every fixture without a node. |
 | `simplex/mutants.txt`, `simplex/tests/mutants.rs` | Mutation testing: small deliberate bugs in the contract, each of which the fixtures should catch. |
+| `simplex/src/game.rs`, `simplex/tests/game.rs` | Unit tests of the game covenant, each spending a game output in a transaction built in the test. |
 | `simplex/tests/legality.rs`, `stalemate.rs` | Tests that spend the programs on a regtest node, for a selection of the fixtures. |
 | `notes/rules-design.md` | How the contract checks moves and stalemate claims. |
 | `notes/claim-and-rebut.md` | The claim-and-rebut pattern behind the stalemate claim, and where else it applies. |

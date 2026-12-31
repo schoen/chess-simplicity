@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Regenerates simf/chess.simf and simf/chess_stalemate.simf from the
-# canonical ../chess.simf (the file maintained by hand, whose own main() is
-# a small internal test).
-# Everything above `fn main()` is copied verbatim into both outputs; each
-# gets its own witness-driven main() for the shape of scenario it tests.
+# Regenerates the programs in simf/ from the canonical ../chess.simf (the
+# file maintained by hand, whose own main() is a small internal test):
+# simf/chess.simf and simf/chess_stalemate.simf for the rules tests, and
+# simf/game.simf, the game covenant, which adds ../covenant.simf.
+# Everything above `fn main()` in ../chess.simf is copied verbatim into each
+# output; each gets its own main().
 #
 # This split (rather than a shared `use`-imported library module) is a
 # workaround for a current SimplicityHL limitation: `enum` declarations are
@@ -22,6 +23,8 @@ CANONICAL=../chess.simf
 # across bash and Rust, so keep the two in sync by hand if you change them.
 PAD_CHUNKS=8
 PAD_CHUNK_LEN=1024
+# The game covenant checks a single action per spend, so it needs less.
+GAME_PAD_CHUNKS=2
 
 # Why the padding exists: a Simplicity spend's budget is the serialized size
 # of its input's witness stack (plus a small constant), and the node checks
@@ -67,7 +70,8 @@ SIMFEOF
 
 # The witness declaration + fold call + assert -- these go inside main().
 gen_budget_padding_body() {
-    for ((i = 0; i < PAD_CHUNKS; i++)); do
+    local chunks=$1
+    for ((i = 0; i < chunks; i++)); do
         echo "    assert!(array_fold::<combine_pad, $PAD_CHUNK_LEN>(witness::BUDGET_PAD_$i, true));"
     done
 }
@@ -133,18 +137,29 @@ EOF
 # asserts. The unpadded variants are used only to measure the chess logic's
 # own cost (see src/cost.rs); they are never broadcast.
 emit_program() {
-    local out=$1 main_open=$2 padded=$3
+    local out=$1 main_open=$2 chunks=$3
     {
         cat "$PREAMBLE"
-        if [ "$padded" = yes ]; then gen_combine_pad_fn; fi
+        if [ "$chunks" -gt 0 ]; then gen_combine_pad_fn; fi
         printf '%s\n' "$main_open"
-        if [ "$padded" = yes ]; then gen_budget_padding_body; fi
+        gen_budget_padding_body "$chunks"
         echo "}"
     } > "$out"
     echo "wrote $out"
 }
 
-emit_program simf/chess.simf "$MOVES_MAIN" yes
-emit_program simf/chess_unpadded.simf "$MOVES_MAIN" no
-emit_program simf/chess_stalemate.simf "$STALEMATE_MAIN" yes
-emit_program simf/chess_stalemate_unpadded.simf "$STALEMATE_MAIN" no
+# The covenant's own main() comes last in ../covenant.simf; drop its closing
+# brace, so that the padding can go inside it.
+COVENANT=../covenant.simf
+if [ "$(tail -n 1 "$COVENANT")" != "}" ]; then
+    echo "regenerate.sh: $COVENANT should end with main()'s closing brace" >&2
+    exit 1
+fi
+GAME_MAIN=$(head -n -1 "$COVENANT")
+
+emit_program simf/chess.simf "$MOVES_MAIN" "$PAD_CHUNKS"
+emit_program simf/chess_unpadded.simf "$MOVES_MAIN" 0
+emit_program simf/chess_stalemate.simf "$STALEMATE_MAIN" "$PAD_CHUNKS"
+emit_program simf/chess_stalemate_unpadded.simf "$STALEMATE_MAIN" 0
+emit_program simf/game.simf "$GAME_MAIN" "$GAME_PAD_CHUNKS"
+emit_program simf/game_unpadded.simf "$GAME_MAIN" 0
