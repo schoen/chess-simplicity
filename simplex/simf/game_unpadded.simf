@@ -1437,21 +1437,27 @@ fn refutes_stalemate_claim(state: GameState, from: Coord, to: Coord, promotion: 
 // chess.simf (everything above that file's own main()) to make
 // simplex/simf/game.simf. notes/covenant-design.md describes the design.
 //
-// Parameters, fixed for each game:
-//   WHITE_KEY, BLACK_KEY: Pubkey       each player's signing key
-//   WHITE_PAYOUT, BLACK_PAYOUT: u256   hash of each player's payout scriptPubKey
+// Parameters, the terms of play:
 //   POOL_ASSET: u256                   the asset of the stakes
 //   STAKE: u64                         each player's stake; the pool is twice this
 //   MOVE_TIMEOUT: Distance             blocks the player to move has
 //   CLAIM_WINDOW: Distance             blocks to refute a stalemate claim
 //
 // Witness:
-//   STATE: GameState, PHASE: Phase     the state committed by the spent output
+//   STATE: GameState, PHASE: Phase,    the state committed by the spent output
+//   PLAYERS: Players
 //   ACTION: Action                     what this transaction does
 //   SIGNATURE: Signature               the acting player's signature, if the
 //                                      action needs one; ignored otherwise
 
+// (white key, white payout, black key, black payout): each player's signing
+// key, and the hash of the scriptPubKey each player is paid to. Black's are
+// unused while a challenge awaits an opponent.
+type Players = (Pubkey, u256, Pubkey, u256);
+
 enum Phase {
+    // An open challenge: White's stake, waiting for someone to join as Black.
+    AwaitingOpponent,
     Playing,
     // The player who just moved offered a draw; the player to move may accept.
     DrawOffered,
@@ -1470,14 +1476,14 @@ enum Action {
     // A legal move for the side that claimed stalemate.
     RefuteStalemate(Coord, Coord, Option<PieceType>),
     FinalizeStalemate,
+    // Join a challenge as Black, with Black's key and payout script hash.
+    Join(Pubkey, u256),
+    // White withdraws a challenge nobody has joined.
+    Cancel,
 }
 
 // ---- parameters, each read in one place ----
 
-fn white_key() -> Pubkey { param::WHITE_KEY }
-fn black_key() -> Pubkey { param::BLACK_KEY }
-fn white_payout() -> u256 { param::WHITE_PAYOUT }
-fn black_payout() -> u256 { param::BLACK_PAYOUT }
 fn pool_asset() -> u256 { param::POOL_ASSET }
 fn stake() -> u64 { param::STAKE }
 fn move_timeout() -> Distance { param::MOVE_TIMEOUT }
@@ -1489,17 +1495,19 @@ fn pool() -> u64 {
     total
 }
 
-fn key_of(color: Color) -> Pubkey {
+fn key_of(players: Players, color: Color) -> Pubkey {
+    let (white_key, _, black_key, _): Players = players;
     match color {
-        Color::White => white_key(),
-        Color::Black => black_key(),
+        Color::White => white_key,
+        Color::Black => black_key,
     }
 }
 
-fn payout_of(color: Color) -> u256 {
+fn payout_of(players: Players, color: Color) -> u256 {
+    let (_, white_payout, _, black_payout): Players = players;
     match color {
-        Color::White => white_payout(),
-        Color::Black => black_payout(),
+        Color::White => white_payout,
+        Color::Black => black_payout,
     }
 }
 
@@ -1560,6 +1568,7 @@ fn bool_byte(bit: bool) -> u8 {
 
 fn phase_byte(phase: Phase) -> u8 {
     match phase {
+        Phase::AwaitingOpponent => 3,
         Phase::Playing => 0,
         Phase::DrawOffered => 1,
         Phase::StalemateClaimed => 2,
@@ -1570,8 +1579,11 @@ fn phase_byte(phase: Phase) -> u8 {
 // along each rank to h8, then one byte each for the side to move (0 white,
 // 1 black), the four castling rights (white kingside, white queenside,
 // black kingside, black queenside), whether there is an en passant target,
-// its rank and file (0 if none), the halfmove clock, and the phase.
-fn state_hash(state: GameState, phase: Phase) -> u256 {
+// its rank and file (0 if none), the halfmove clock, and the phase (0
+// playing, 1 draw offered, 2 stalemate claimed, 3 awaiting an opponent),
+// then White's key, White's payout hash, Black's key and Black's payout hash.
+fn state_hash(state: GameState, phase: Phase, players: Players) -> u256 {
+    let (white_key, white_payout, black_key, black_payout): Players = players;
     let (board, side_to_move, rights, en_passant_target, halfmove_clock): GameState = state;
     let (white_k, white_q, black_k, black_q): CastlingRights = rights;
     let (has_target, target_rank, target_file): (bool, u8, u8) = match en_passant_target {
@@ -1590,6 +1602,10 @@ fn state_hash(state: GameState, phase: Phase) -> u256 {
     let ctx: Ctx8 = jet::sha_256_ctx_8_add_1(ctx, target_file);
     let ctx: Ctx8 = jet::sha_256_ctx_8_add_1(ctx, halfmove_clock);
     let ctx: Ctx8 = jet::sha_256_ctx_8_add_1(ctx, phase_byte(phase));
+    let ctx: Ctx8 = jet::sha_256_ctx_8_add_32(ctx, white_key);
+    let ctx: Ctx8 = jet::sha_256_ctx_8_add_32(ctx, white_payout);
+    let ctx: Ctx8 = jet::sha_256_ctx_8_add_32(ctx, black_key);
+    let ctx: Ctx8 = jet::sha_256_ctx_8_add_32(ctx, black_payout);
     jet::sha_256_ctx_8_finalize(ctx)
 }
 
@@ -1610,14 +1626,25 @@ fn game_script_hash(hash: u256) -> u256 {
     jet::sha_256_ctx_8_finalize(ctx)
 }
 
+// What a game UTXO holds: White's stake while awaiting an opponent, and
+// the pool after that.
+fn held(phase: Phase) -> u64 {
+    match phase {
+        Phase::AwaitingOpponent => stake(),
+        Phase::Playing => pool(),
+        Phase::DrawOffered => pool(),
+        Phase::StalemateClaimed => pool(),
+    }
+}
+
 // The game UTXO must be the first input, so that no two game UTXOs can share
-// the outputs that pay them, and it must hold the pool, explicitly.
-fn load(state: GameState, phase: Phase) {
+// the outputs that pay them, and it must hold what its phase says, explicitly.
+fn load(state: GameState, phase: Phase, players: Players) {
     assert!(jet::eq_32(jet::current_index(), 0));
-    assert!(jet::eq_256(jet::current_script_hash(), game_script_hash(state_hash(state, phase))));
+    assert!(jet::eq_256(jet::current_script_hash(), game_script_hash(state_hash(state, phase, players))));
     let (asset, amount): (Asset1, Amount1) = jet::current_amount();
     assert!(jet::eq_256(unwrap_right::<(u1, u256)>(asset), pool_asset()));
-    assert!(jet::eq_64(unwrap_right::<(u1, u256)>(amount), pool()));
+    assert!(jet::eq_64(unwrap_right::<(u1, u256)>(amount), held(phase)));
 }
 
 // Requires output `index` to pay exactly `amount` of the pool asset,
@@ -1630,17 +1657,17 @@ fn pay(index: u32, script_hash: u256, amount: u64) {
 }
 
 // The game continues: output 0 is the next game UTXO.
-fn store(state: GameState, phase: Phase) {
-    pay(0, game_script_hash(state_hash(state, phase)), pool());
+fn store(state: GameState, phase: Phase, players: Players) {
+    pay(0, game_script_hash(state_hash(state, phase, players)), held(phase));
 }
 
-fn win(color: Color) {
-    pay(0, payout_of(color), pool());
+fn win(players: Players, color: Color) {
+    pay(0, payout_of(players, color), pool());
 }
 
-fn split() {
-    pay(0, white_payout(), stake());
-    pay(1, black_payout(), stake());
+fn split(players: Players) {
+    pay(0, payout_of(players, Color::White), stake());
+    pay(1, payout_of(players, Color::Black), stake());
 }
 
 fn side_to_move_of(state: GameState) -> Color {
@@ -1650,83 +1677,124 @@ fn side_to_move_of(state: GameState) -> Color {
 
 fn is_stalemate_claimed(phase: Phase) -> bool {
     match phase {
+        Phase::AwaitingOpponent => false,
         Phase::Playing => false,
         Phase::DrawOffered => false,
         Phase::StalemateClaimed => true,
     }
 }
 
+// Whether the player to move may move: the game has begun, and no
+// stalemate claim is pending.
+fn is_in_play(phase: Phase) -> bool {
+    match phase {
+        Phase::AwaitingOpponent => false,
+        Phase::Playing => true,
+        Phase::DrawOffered => true,
+        Phase::StalemateClaimed => false,
+    }
+}
+
+fn is_awaiting_opponent(phase: Phase) -> bool {
+    match phase {
+        Phase::AwaitingOpponent => true,
+        Phase::Playing => false,
+        Phase::DrawOffered => false,
+        Phase::StalemateClaimed => false,
+    }
+}
+
 // ---- actions ----
 
-fn do_move(state: GameState, phase: Phase, sig: Signature, mv: Move, offers_draw: bool) {
-    assert!(not(is_stalemate_claimed(phase)));
-    check_sig(key_of(side_to_move_of(state)), sig);
+fn do_move(state: GameState, phase: Phase, players: Players, sig: Signature, mv: Move, offers_draw: bool) {
+    assert!(is_in_play(phase));
+    check_sig(key_of(players, side_to_move_of(state)), sig);
     let next: GameState = apply_move_step(mv, state);
     let next_phase: Phase = match offers_draw {
         true => Phase::DrawOffered,
         false => Phase::Playing,
     };
-    store(next, next_phase);
+    store(next, next_phase, players);
 }
 
-fn accept_draw(state: GameState, phase: Phase, sig: Signature) {
+fn accept_draw(state: GameState, phase: Phase, players: Players, sig: Signature) {
     match phase {
+        Phase::AwaitingOpponent => panic!(),
         Phase::Playing => panic!(),
         Phase::DrawOffered => {
-            check_sig(key_of(side_to_move_of(state)), sig);
-            split();
+            check_sig(key_of(players, side_to_move_of(state)), sig);
+            split(players);
         },
         Phase::StalemateClaimed => panic!(),
     }
 }
 
-fn resign(sig: Signature, resigning: Color) {
-    check_sig(key_of(resigning), sig);
-    win(opponent(resigning));
+fn resign(phase: Phase, players: Players, sig: Signature, resigning: Color) {
+    assert!(not(is_awaiting_opponent(phase)));
+    check_sig(key_of(players, resigning), sig);
+    win(players, opponent(resigning));
 }
 
-fn timeout(state: GameState, phase: Phase) {
-    assert!(not(is_stalemate_claimed(phase)));
+fn timeout(state: GameState, phase: Phase, players: Players) {
+    assert!(is_in_play(phase));
     enforce_relative_distance(move_timeout());
-    win(opponent(side_to_move_of(state)));
+    win(players, opponent(side_to_move_of(state)));
 }
 
-fn claim_stalemate(state: GameState, phase: Phase, sig: Signature) {
-    assert!(not(is_stalemate_claimed(phase)));
+fn claim_stalemate(state: GameState, phase: Phase, players: Players, sig: Signature) {
+    assert!(is_in_play(phase));
     let (board, side_to_move, _, _, _): GameState = state;
-    check_sig(key_of(side_to_move), sig);
+    check_sig(key_of(players, side_to_move), sig);
     assert!(is_valid_stalemate_claim(board, is_white(side_to_move)));
-    store(state, Phase::StalemateClaimed);
+    store(state, Phase::StalemateClaimed, players);
 }
 
-fn refute_stalemate(state: GameState, phase: Phase, mv: Move) {
+fn refute_stalemate(state: GameState, phase: Phase, players: Players, mv: Move) {
     assert!(is_stalemate_claimed(phase));
     let (from, to, promotion): Move = mv;
     assert!(refutes_stalemate_claim(state, from, to, promotion));
-    win(opponent(side_to_move_of(state)));
+    win(players, opponent(side_to_move_of(state)));
 }
 
-fn finalize_stalemate(phase: Phase) {
+fn finalize_stalemate(phase: Phase, players: Players) {
     assert!(is_stalemate_claimed(phase));
     enforce_relative_distance(claim_window());
-    split();
+    split(players);
 }
 
-fn act(state: GameState, phase: Phase, sig: Signature, action: Action) {
+// The joiner signs with the key they name, to show they hold it. The game
+// output then holds both stakes, the joiner's added by the transaction.
+fn join(state: GameState, phase: Phase, players: Players, sig: Signature, black_key: Pubkey, black_payout: u256) {
+    assert!(is_awaiting_opponent(phase));
+    check_sig(black_key, sig);
+    let (white_key, white_payout, _, _): Players = players;
+    store(state, Phase::Playing, (white_key, white_payout, black_key, black_payout));
+}
+
+fn cancel(phase: Phase, players: Players, sig: Signature) {
+    assert!(is_awaiting_opponent(phase));
+    check_sig(key_of(players, Color::White), sig);
+    pay(0, payout_of(players, Color::White), stake());
+}
+
+fn act(state: GameState, phase: Phase, players: Players, sig: Signature, action: Action) {
     match action {
-        Action::Move(from: Coord, to: Coord, promotion: Option<PieceType>, offers_draw: bool) => do_move(state, phase, sig, (from, to, promotion), offers_draw),
-        Action::AcceptDraw => accept_draw(state, phase, sig),
-        Action::Resign(resigning: Color) => resign(sig, resigning),
-        Action::Timeout => timeout(state, phase),
-        Action::ClaimStalemate => claim_stalemate(state, phase, sig),
-        Action::RefuteStalemate(from: Coord, to: Coord, promotion: Option<PieceType>) => refute_stalemate(state, phase, (from, to, promotion)),
-        Action::FinalizeStalemate => finalize_stalemate(phase),
+        Action::Move(from: Coord, to: Coord, promotion: Option<PieceType>, offers_draw: bool) => do_move(state, phase, players, sig, (from, to, promotion), offers_draw),
+        Action::AcceptDraw => accept_draw(state, phase, players, sig),
+        Action::Resign(resigning: Color) => resign(phase, players, sig, resigning),
+        Action::Timeout => timeout(state, phase, players),
+        Action::ClaimStalemate => claim_stalemate(state, phase, players, sig),
+        Action::RefuteStalemate(from: Coord, to: Coord, promotion: Option<PieceType>) => refute_stalemate(state, phase, players, (from, to, promotion)),
+        Action::FinalizeStalemate => finalize_stalemate(phase, players),
+        Action::Join(black_key: Pubkey, black_payout: u256) => join(state, phase, players, sig, black_key, black_payout),
+        Action::Cancel => cancel(phase, players, sig),
     }
 }
 
 fn main() {
     let state: GameState = witness::STATE;
     let phase: Phase = witness::PHASE;
-    load(state, phase);
-    act(state, phase, witness::SIGNATURE, witness::ACTION);
+    let players: Players = witness::PLAYERS;
+    load(state, phase, players);
+    act(state, phase, players, witness::SIGNATURE, witness::ACTION);
 }

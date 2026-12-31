@@ -16,12 +16,21 @@ the questions in the last section haven't been decided.
 
 ## Lifecycle
 
-1. **Setup.** The players agree on the game's parameters (below) and both
-   sign one funding transaction, which pays each player's stake into a
-   single output: the game UTXO, holding the prize pool and committing to
-   the starting position. Each player checks that output's address before
-   signing their own input, so the covenant itself doesn't need a setup
-   phase, much as a Lightning channel opens.
+1. **Setup**, in one of two ways, both ending in a game UTXO that holds
+   the prize pool and commits to the starting position and both players'
+   keys and payout scripts:
+   - **Joint funding,** when the players know each other: both sign one
+     transaction that pays both stakes into the game UTXO. Each player
+     checks that output's address before signing their own input, so the
+     covenant doesn't need to check this step, much as a Lightning channel
+     opens.
+   - **An open challenge:** White pays one stake into an output that waits
+     for an opponent, committing to White's key and payout script. Anyone
+     may `Join` it by adding the second stake and naming their own key and
+     payout script, which turns it into the game UTXO. Each is an ordinary
+     single-signer transaction. Until someone joins, White may `Cancel` and
+     take the stake back. Two joiners, or a join and a cancel, race, and
+     whichever confirms first wins.
 2. **Play.** Each transaction spends the game UTXO and creates the next
    one, committing to the updated state. A `Move` must be signed by the key
    of the player whose turn it is.
@@ -62,17 +71,23 @@ valid, and whichever confirms first decides the game.
 
 ### State and parameters
 
-Values fixed for the whole game are compiled into the program as
-parameters, so each game has its own program and address:
+The terms of play are compiled into the program as parameters, so every
+game on the same terms uses the same program:
 
-- each player's public key, which signs that player's actions;
-- each player's payout script, as a hash of its `scriptPubKey`;
 - the pool's asset and each player's stake;
 - the move timeout and the stalemate challenge window, in blocks.
 
-The values that change are the game state: the board, the side to move,
-castling rights, the en passant target, the halfmove clock, and a phase
-(playing, draw offered, or stalemate claimed). The game UTXO's taproot tree
+Everything else is in the committed state:
+
+- each player's public key, which signs that player's actions, and payout
+  script, as a hash of its `scriptPubKey`. They can't be parameters,
+  because an open challenge learns Black's only when someone joins, and a
+  program can't compute the address of a program with different
+  parameters;
+- the board, the side to move, castling rights, the en passant target and
+  the halfmove clock;
+- a phase: awaiting an opponent, playing, draw offered, or stalemate
+  claimed. The game UTXO's taproot tree
 holds the program as one leaf and a hidden TapData leaf containing the
 hash of the state, under an unspendable internal key. A spend supplies the
 state in its witness; the program checks it against the spent output's
@@ -81,7 +96,8 @@ to commit to the new state.
 
 Because payouts go to fixed scripts in fixed amounts, a signature matters
 only for actions that express a player's choice: moving, offering or
-accepting a draw, resigning, and claiming stalemate. Anyone may submit a
+accepting a draw, resigning, claiming stalemate, joining a challenge (to
+prove the joiner holds the key they name) and canceling one. Anyone may submit a
 timeout, a refutation, or the end of an unrefuted stalemate claim, since
 the money can only go where the rules send it.
 
@@ -161,9 +177,9 @@ key path.
   `GameState` representation, including castling rights and the en passant
   target; `is_valid_stalemate_claim` and `refutes_stalemate_claim`.
 - **The covenant** (`covenant.simf`): the state commitment, the parameters
-  above, and all seven actions: `Move` (with its draw-offer flag),
-  `AcceptDraw`, `Resign`, `Timeout`, `ClaimStalemate`, `RefuteStalemate`
-  and `FinalizeStalemate`. `simplex/regenerate.sh` combines it with the
+  above, and nine actions: `Join` and `Cancel` for open challenges, `Move`
+  (with its draw-offer flag), `AcceptDraw`, `Resign`, `Timeout`,
+  `ClaimStalemate`, `RefuteStalemate` and `FinalizeStalemate`. `simplex/regenerate.sh` combines it with the
   rules into `simplex/simf/game.simf`.
 - **Unit tests** (`simplex/tests/game.rs`) that run each action in a
   transaction built in the test, accepted when it's valid and rejected
@@ -173,14 +189,15 @@ key path.
 - **Regtest tests** (`simplex/tests/game_regtest.rs`) that broadcast every
   kind of ending on a regtest node: an agreed draw after 1. e4 e5,
   resignation, a timeout (which the node refuses until the move timeout
-  has passed), an unrefuted stalemate claim, and a refuted one. Each
+  has passed), an unrefuted stalemate claim, and a refuted one, plus a game
+  started from an open challenge and a canceled challenge. Each
   player signs and pays the fees for their own actions.
 - `halfmove_clock` in `GameState`, carried through unchanged.
 
 ## Not yet done
 
-- **Setup.** No code builds the joint funding transaction; the tests start
-  from a game output that already exists.
+- **Joint funding.** No code builds a transaction funded by both players;
+  the tests fund such game outputs from one wallet.
 - **The key path** (see the open questions).
 
 ## Open questions
@@ -188,15 +205,8 @@ key path.
 - **Timeout lengths** for ordinary moves and for challenge windows, and
   whether they differ. Every ending depends on them being long enough that
   an honest player won't miss a move or a refutation because of an outage.
-- **Open challenges.** The joint funding transaction lets each player
-  choose their opponent, but both must coordinate to sign it. The
-  alternative is two successive deposits: the first player funds a game
-  output that waits for an opponent, and anyone may join by adding a
-  matching stake, each an ordinary single-signer transaction that's easy
-  for a wallet to build. That needs a waiting phase, a refund if nobody
-  joins, the second player's key and payout script in the state instead of
-  the parameters, and a rule for two players trying to join at once. The
-  two could coexist, for open and private games.
+- **Choosing a color in a challenge.** The challenger always plays White.
+  The waiting state could record the challenger's color instead.
 - **The key path.** The internal key is unspendable for now. Adding the
   key path means computing a MuSig2 aggregate of both players' keys at
   setup, which the joint funding transaction makes possible.

@@ -1,6 +1,6 @@
 //! The game covenant (`simf/game.simf`): its parameters, the state
 //! commitment of a game output, and transactions that spend a game output,
-//! for the unit tests in `tests/game.rs`.
+//! for the tests in `tests/game*.rs`.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -29,6 +29,8 @@ pub const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 
 /// The covenant's `Phase`: what the player to move may do besides moving.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// An open challenge, holding White's stake, that nobody has joined.
+    AwaitingOpponent,
     /// An ordinary turn.
     Playing,
     /// The player who just moved offered a draw.
@@ -40,6 +42,7 @@ pub enum Phase {
 impl Phase {
     fn byte(self) -> u8 {
         match self {
+            Phase::AwaitingOpponent => 3,
             Phase::Playing => 0,
             Phase::DrawOffered => 1,
             Phase::StalemateClaimed => 2,
@@ -48,6 +51,7 @@ impl Phase {
 
     fn syntax(self) -> &'static str {
         match self {
+            Phase::AwaitingOpponent => "Phase::AwaitingOpponent",
             Phase::Playing => "Phase::Playing",
             Phase::DrawOffered => "Phase::DrawOffered",
             Phase::StalemateClaimed => "Phase::StalemateClaimed",
@@ -55,26 +59,44 @@ impl Phase {
     }
 }
 
-/// A position and phase: what a game output commits to.
+/// The covenant's `Players`: each player's key and the hash of the script
+/// each is paid to. Black's are all zeros in a challenge nobody has joined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Players {
+    /// White's x-only public key.
+    pub white_key: [u8; 32],
+    /// The SHA-256 hash of White's payout `scriptPubKey`.
+    pub white_payout: [u8; 32],
+    /// Black's x-only public key.
+    pub black_key: [u8; 32],
+    /// The SHA-256 hash of Black's payout `scriptPubKey`.
+    pub black_payout: [u8; 32],
+}
+
+impl Players {
+    fn syntax(&self) -> String {
+        format!(
+            "({}, {}, {}, {})",
+            hex(&self.white_key),
+            hex(&self.white_payout),
+            hex(&self.black_key),
+            hex(&self.black_payout)
+        )
+    }
+}
+
+/// A position, phase and players: what a game output commits to.
 #[derive(Clone, Debug)]
 pub struct GameState {
     /// The position.
     pub position: Position,
     /// The phase.
     pub phase: Phase,
+    /// The players.
+    pub players: Players,
 }
 
 impl GameState {
-    /// The position in `fen`, in `phase`.
-    ///
-    /// # Panics
-    /// If the FEN is malformed.
-    #[must_use]
-    pub fn new(fen: &str, phase: Phase) -> Self {
-        let position = Position::parse(fen).unwrap_or_else(|err| panic!("{err}"));
-        Self { position, phase }
-    }
-
     /// The hash a game output commits to, as `state_hash` in
     /// `covenant.simf` computes it.
     #[must_use]
@@ -100,22 +122,26 @@ impl GameState {
         bytes.extend([u8::from(p.en_passant.is_some()), rank, file]);
         bytes.push(p.halfmove_clock);
         bytes.push(self.phase.byte());
+        let players = &self.players;
+        for field in [players.white_key, players.white_payout, players.black_key, players.black_payout] {
+            bytes.extend(field);
+        }
         sha256::Hash::hash(&bytes).to_byte_array()
     }
 }
 
 /// The per-game parameters, and the players' wallets.
 pub struct Game {
-    /// White's wallet, whose key is `WHITE_KEY`.
+    /// White's wallet, whose key signs White's actions.
     pub white: Wallet,
-    /// Black's wallet, whose key is `BLACK_KEY`.
+    /// Black's wallet, whose key signs Black's actions.
     pub black: Wallet,
     /// A wallet belonging to neither player, which signs the spends that
     /// need no player's signature.
     pub stranger: Wallet,
-    /// The script `WHITE_PAYOUT` is the hash of: White's wallet address.
+    /// White's payout script: White's wallet address.
     pub white_payout: Script,
-    /// The script `BLACK_PAYOUT` is the hash of: Black's wallet address.
+    /// Black's payout script: Black's wallet address.
     pub black_payout: Script,
     /// The pool's asset.
     pub asset: AssetId,
@@ -185,10 +211,6 @@ impl Game {
         let asset = network.policy_asset();
         let (stake, move_timeout, claim_window) = (50_000, 144, 72);
         let arguments = [
-            ("WHITE_KEY", hex(&white.get_schnorr_public_key().serialize())),
-            ("BLACK_KEY", hex(&black.get_schnorr_public_key().serialize())),
-            ("WHITE_PAYOUT", hex(&script_hash(&white_payout))),
-            ("BLACK_PAYOUT", hex(&script_hash(&black_payout))),
             ("POOL_ASSET", hex(&asset.to_byte_array())),
             ("STAKE", stake.to_string()),
             ("MOVE_TIMEOUT", move_timeout.to_string()),
@@ -216,6 +238,56 @@ impl Game {
         2 * self.stake
     }
 
+    /// Both players, as the wallets' keys and addresses.
+    #[must_use]
+    pub fn players(&self) -> Players {
+        Players {
+            white_key: self.white.get_schnorr_public_key().serialize(),
+            white_payout: script_hash(&self.white_payout),
+            black_key: self.black.get_schnorr_public_key().serialize(),
+            black_payout: script_hash(&self.black_payout),
+        }
+    }
+
+    /// The position in `fen`, in `phase`, with both players.
+    ///
+    /// # Panics
+    /// If the FEN is malformed.
+    #[must_use]
+    pub fn state(&self, fen: &str, phase: Phase) -> GameState {
+        let position = Position::parse(fen).unwrap_or_else(|err| panic!("{err}"));
+        GameState { position, phase, players: self.players() }
+    }
+
+    /// White's open challenge at the position in `fen`, which nobody has joined.
+    ///
+    /// # Panics
+    /// If the FEN is malformed.
+    #[must_use]
+    pub fn challenge(&self, fen: &str) -> GameState {
+        let mut state = self.state(fen, Phase::AwaitingOpponent);
+        state.players.black_key = [0; 32];
+        state.players.black_payout = [0; 32];
+        state
+    }
+
+    /// What a game output committing to `state` holds: White's stake while
+    /// awaiting an opponent, and the pool after that.
+    #[must_use]
+    pub fn held(&self, state: &GameState) -> u64 {
+        match state.phase {
+            Phase::AwaitingOpponent => self.stake,
+            Phase::Playing | Phase::DrawOffered | Phase::StalemateClaimed => self.pool(),
+        }
+    }
+
+    /// An `Action::Join` value: Black joins with Black's wallet key and address.
+    #[must_use]
+    pub fn join_action(&self) -> String {
+        let players = self.players();
+        format!("Action::Join({}, {})", hex(&players.black_key), hex(&players.black_payout))
+    }
+
     /// The covenant committing to `state`, whose address is the game output's.
     #[must_use]
     pub fn program_at(&self, state: &GameState) -> Program {
@@ -230,10 +302,11 @@ impl Game {
         PartialOutput::new(script, amount, self.asset)
     }
 
-    /// The next game output, committing to `state` and holding the pool.
+    /// The next game output, committing to `state` and holding what its
+    /// phase requires.
     #[must_use]
     pub fn game_output(&self, state: &GameState) -> PartialOutput {
-        self.output(self.game_script(state), self.pool())
+        self.output(self.game_script(state), self.held(state))
     }
 
     /// The script of the game output committing to `state`.
@@ -287,6 +360,7 @@ impl Game {
             .unwrap_or_else(|err| panic!("the covenant should declare its witness types: {err}"))
             .set("STATE", state.position.game_state())
             .set("PHASE", state.phase.syntax())
+            .set("PLAYERS", state.players.syntax())
             .set("ACTION", action)
             .set("SIGNATURE", hex(&[0; 64]))
             .with_padding_chunks(GAME_PAD_CHUNKS);
@@ -323,7 +397,7 @@ impl Game {
         age: u16,
         signer: Option<&Wallet>,
     ) -> anyhow::Result<Outcome> {
-        let utxo = Utxo::explicit(OutPoint::default(), self.game_script(state), self.pool(), self.asset);
+        let utxo = Utxo::explicit(OutPoint::default(), self.game_script(state), self.held(state), self.asset);
         let dt = self.draft(state, utxo, action, outputs, Some(age), true);
         let outcome = context.run_in_signed_by(&dt, 0, signer.unwrap_or(&self.stranger));
         outcome.map_err(|err| anyhow::anyhow!("{err}"))

@@ -26,21 +26,25 @@ fn game_utxo(context: &TestContext, game: &Game, state: &GameState) -> anyhow::R
         .ok_or_else(|| anyhow::anyhow!("no game output committing to {state:?}"))
 }
 
-/// A game between two funded wallets, with a game output holding the pool
-/// and committing to `state`, funded by the default wallet.
-fn new_game(context: &TestContext, state: &GameState) -> anyhow::Result<Game> {
+/// A game between two wallets, each funded by the default wallet to pay
+/// fees.
+fn new_game(context: &TestContext) -> anyhow::Result<Game> {
     let game = Game::with_wallets(
         context.random_wallet(),
         context.random_wallet(),
         context.random_wallet(),
         *context.get_network(),
     );
-    let funder = context.get_default_wallet();
     for wallet in [&game.white, &game.black] {
-        funder.send(wallet.get_address().script_pubkey(), 200_000)?.wait()?;
+        context.get_default_wallet().send(wallet.get_address().script_pubkey(), 200_000)?.wait()?;
     }
-    funder.send(game.game_script(state), game.pool())?.wait()?;
     Ok(game)
+}
+
+/// Funds a game output committing to `state` from the default wallet.
+fn fund(context: &TestContext, game: &Game, state: &GameState) -> anyhow::Result<()> {
+    context.get_default_wallet().send(game.game_script(state), game.held(state))?.wait()?;
+    Ok(())
 }
 
 /// Panics unless an output paying exactly `amount` to `script` exists.
@@ -62,10 +66,11 @@ fn mine(context: &TestContext, blocks: u16) -> anyhow::Result<()> {
 /// 1. e4 e5, with Black offering a draw, which White accepts.
 #[simplex::test]
 fn game_draw_on_regtest(context: TestContext) -> anyhow::Result<()> {
-    let start = GameState::new(START, Phase::Playing);
-    let game = new_game(&context, &start)?;
+    let game = new_game(&context)?;
+    let start = game.state(START, Phase::Playing);
+    fund(&context, &game, &start)?;
 
-    let after_e4 = GameState::new(AFTER_E4, Phase::Playing);
+    let after_e4 = game.state(AFTER_E4, Phase::Playing);
     let dt = game.draft(
         &start,
         game_utxo(&context, &game, &start)?,
@@ -76,7 +81,7 @@ fn game_draw_on_regtest(context: TestContext) -> anyhow::Result<()> {
     );
     game.white.broadcast(&dt)?.wait()?;
 
-    let offered = GameState::new(AFTER_E5, Phase::DrawOffered);
+    let offered = game.state(AFTER_E5, Phase::DrawOffered);
     let dt = game.draft(
         &after_e4,
         game_utxo(&context, &game, &after_e4)?,
@@ -98,8 +103,9 @@ fn game_draw_on_regtest(context: TestContext) -> anyhow::Result<()> {
 /// Black resigns before moving, and White takes the pool.
 #[simplex::test]
 fn game_resignation_on_regtest(context: TestContext) -> anyhow::Result<()> {
-    let start = GameState::new(START, Phase::Playing);
-    let game = new_game(&context, &start)?;
+    let game = new_game(&context)?;
+    let start = game.state(START, Phase::Playing);
+    fund(&context, &game, &start)?;
     let utxo = game_utxo(&context, &game, &start)?;
     let dt = game.draft(&start, utxo, "Action::Resign(Color::Black)", vec![game.white_wins()], None, true);
     game.black.broadcast(&dt)?.wait()?;
@@ -110,8 +116,9 @@ fn game_resignation_on_regtest(context: TestContext) -> anyhow::Result<()> {
 /// timeout has passed, and then Black takes the pool.
 #[simplex::test]
 fn game_timeout_on_regtest(context: TestContext) -> anyhow::Result<()> {
-    let start = GameState::new(START, Phase::Playing);
-    let game = new_game(&context, &start)?;
+    let game = new_game(&context)?;
+    let start = game.state(START, Phase::Playing);
+    fund(&context, &game, &start)?;
     let utxo = game_utxo(&context, &game, &start)?;
     let timeout = |utxo| game.draft(&start, utxo, "Action::Timeout", vec![game.black_wins()], Some(game.move_timeout), true);
 
@@ -128,9 +135,10 @@ fn game_timeout_on_regtest(context: TestContext) -> anyhow::Result<()> {
 /// is split.
 #[simplex::test]
 fn game_stalemate_on_regtest(context: TestContext) -> anyhow::Result<()> {
-    let position = GameState::new(STALEMATE, Phase::Playing);
-    let claimed = GameState::new(STALEMATE, Phase::StalemateClaimed);
-    let game = new_game(&context, &position)?;
+    let game = new_game(&context)?;
+    let position = game.state(STALEMATE, Phase::Playing);
+    let claimed = game.state(STALEMATE, Phase::StalemateClaimed);
+    fund(&context, &game, &position)?;
 
     let utxo = game_utxo(&context, &game, &position)?;
     let dt = game.draft(&position, utxo, "Action::ClaimStalemate", vec![game.game_output(&claimed)], None, true);
@@ -148,9 +156,10 @@ fn game_stalemate_on_regtest(context: TestContext) -> anyhow::Result<()> {
 /// Black's legal moves, and White takes the pool.
 #[simplex::test]
 fn game_refutation_on_regtest(context: TestContext) -> anyhow::Result<()> {
-    let position = GameState::new(NOT_STALEMATE, Phase::Playing);
-    let claimed = GameState::new(NOT_STALEMATE, Phase::StalemateClaimed);
-    let game = new_game(&context, &position)?;
+    let game = new_game(&context)?;
+    let position = game.state(NOT_STALEMATE, Phase::Playing);
+    let claimed = game.state(NOT_STALEMATE, Phase::StalemateClaimed);
+    fund(&context, &game, &position)?;
 
     let utxo = game_utxo(&context, &game, &position)?;
     let dt = game.draft(&position, utxo, "Action::ClaimStalemate", vec![game.game_output(&claimed)], None, true);
@@ -160,4 +169,43 @@ fn game_refutation_on_regtest(context: TestContext) -> anyhow::Result<()> {
     let dt = game.draft(&claimed, utxo, &refute_action("h8g8"), vec![game.white_wins()], None, true);
     game.white.broadcast(&dt)?.wait()?;
     assert_paid(&context, &game.white_payout, game.pool())
+}
+
+/// White opens a challenge, Black joins it, White plays 1. e4 and Black
+/// resigns.
+#[simplex::test]
+fn game_challenge_on_regtest(context: TestContext) -> anyhow::Result<()> {
+    let game = new_game(&context)?;
+    let challenge = game.challenge(START);
+    game.white.send(game.game_script(&challenge), game.stake)?.wait()?;
+
+    // Black's wallet adds the second stake and the fee.
+    let start = game.state(START, Phase::Playing);
+    let utxo = game_utxo(&context, &game, &challenge)?;
+    let dt = game.draft(&challenge, utxo, &game.join_action(), vec![game.game_output(&start)], None, true);
+    game.black.broadcast(&dt)?.wait()?;
+
+    let after_e4 = game.state(AFTER_E4, Phase::Playing);
+    let utxo = game_utxo(&context, &game, &start)?;
+    let dt = game.draft(&start, utxo, &move_action("e2e4", false), vec![game.game_output(&after_e4)], None, true);
+    game.white.broadcast(&dt)?.wait()?;
+
+    let utxo = game_utxo(&context, &game, &after_e4)?;
+    let dt = game.draft(&after_e4, utxo, "Action::Resign(Color::Black)", vec![game.white_wins()], None, true);
+    game.black.broadcast(&dt)?.wait()?;
+    assert_paid(&context, &game.white_payout, game.pool())
+}
+
+/// White opens a challenge and cancels it before anyone joins.
+#[simplex::test]
+fn game_canceled_challenge_on_regtest(context: TestContext) -> anyhow::Result<()> {
+    let game = new_game(&context)?;
+    let challenge = game.challenge(START);
+    game.white.send(game.game_script(&challenge), game.stake)?.wait()?;
+
+    let utxo = game_utxo(&context, &game, &challenge)?;
+    let refund = vec![game.output(game.white_payout.clone(), game.stake)];
+    let dt = game.draft(&challenge, utxo, "Action::Cancel", refund, None, true);
+    game.white.broadcast(&dt)?.wait()?;
+    assert_paid(&context, &game.white_payout, game.stake)
 }

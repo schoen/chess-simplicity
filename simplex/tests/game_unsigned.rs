@@ -23,7 +23,7 @@ fn run(
     age: u16,
     signer: Option<&Wallet>,
 ) -> Outcome {
-    let utxo = Utxo::explicit(OutPoint::default(), game.game_script(state), game.pool(), game.asset);
+    let utxo = Utxo::explicit(OutPoint::default(), game.game_script(state), game.held(state), game.asset);
     let dt = game.draft(state, utxo, action, outputs, Some(age), signer.is_some());
     let outcome = match signer {
         Some(wallet) => context.run_in_signed_by(&dt, 0, wallet),
@@ -35,7 +35,7 @@ fn run(
 #[simplex::unit]
 fn game_unsigned_timeout_first(context: TestContext<UnitMode>) {
     let game = Game::new(&context);
-    let start = GameState::new(START, Phase::Playing);
+    let start = game.state(START, Phase::Playing);
     let outcome = run(&context, &game, &start, "Action::Timeout", vec![game.black_wins()], game.move_timeout, None);
     assert_eq!(outcome, Outcome::Accepted);
 }
@@ -43,8 +43,8 @@ fn game_unsigned_timeout_first(context: TestContext<UnitMode>) {
 #[simplex::unit]
 fn game_unsigned_move_after_signed_moves(context: TestContext<UnitMode>) {
     let game = Game::new(&context);
-    let start = GameState::new(START, Phase::Playing);
-    let after = GameState::new(AFTER_E4, Phase::Playing);
+    let start = game.state(START, Phase::Playing);
+    let after = game.state(AFTER_E4, Phase::Playing);
     let e4 = move_action("e2e4", false);
     let next = || vec![game.game_output(&after)];
 
@@ -57,8 +57,8 @@ fn game_unsigned_move_after_signed_moves(context: TestContext<UnitMode>) {
 #[simplex::unit]
 fn game_unsigned_finalize_after_signed_claims(context: TestContext<UnitMode>) {
     let game = Game::new(&context);
-    let position = GameState::new(STALEMATE, Phase::Playing);
-    let claimed = GameState::new(STALEMATE, Phase::StalemateClaimed);
+    let position = game.state(STALEMATE, Phase::Playing);
+    let claimed = game.state(STALEMATE, Phase::StalemateClaimed);
     let claim = "Action::ClaimStalemate";
 
     assert_eq!(
