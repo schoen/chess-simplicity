@@ -170,18 +170,17 @@ key path.
   when it's signed by the wrong player, made in the wrong phase, committed
   to the wrong next state, paid to the wrong script or amount, or made
   before its timelock.
-- **A regtest test** (`simplex/tests/game_regtest.rs`): a game funded,
-  played (1. e4 e5 with a draw offer) and drawn on a regtest node, each
-  player signing and paying the fees for their own actions.
+- **Regtest tests** (`simplex/tests/game_regtest.rs`) that broadcast every
+  kind of ending on a regtest node: an agreed draw after 1. e4 e5,
+  resignation, a timeout (which the node refuses until the move timeout
+  has passed), an unrefuted stalemate claim, and a refuted one. Each
+  player signs and pays the fees for their own actions.
 - `halfmove_clock` in `GameState`, carried through unchanged.
 
 ## Not yet done
 
 - **Setup.** No code builds the joint funding transaction; the tests start
   from a game output that already exists.
-- **The other endings on a node.** Only moves, a draw offer and its
-  acceptance have been broadcast; timeouts, resignation and stalemate
-  claims have run only in unit tests.
 - **The key path** (see the open questions).
 
 ## Open questions
@@ -189,6 +188,15 @@ key path.
 - **Timeout lengths** for ordinary moves and for challenge windows, and
   whether they differ. Every ending depends on them being long enough that
   an honest player won't miss a move or a refutation because of an outage.
+- **Open challenges.** The joint funding transaction lets each player
+  choose their opponent, but both must coordinate to sign it. The
+  alternative is two successive deposits: the first player funds a game
+  output that waits for an opponent, and anyone may join by adding a
+  matching stake, each an ordinary single-signer transaction that's easy
+  for a wallet to build. That needs a waiting phase, a refund if nobody
+  joins, the second player's key and payout script in the state instead of
+  the parameters, and a rule for two players trying to join at once. The
+  two could coexist, for open and private games.
 - **The key path.** The internal key is unspendable for now. Adding the
   key path means computing a MuSig2 aggregate of both players' keys at
   setup, which the joint funding transaction makes possible.
